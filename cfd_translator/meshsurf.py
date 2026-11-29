@@ -412,7 +412,7 @@ def inside(pts: np.ndarray, tris: np.ndarray, q) -> np.ndarray:
             s = x - A
             u = np.einsum("ij,ij->i", s, h) * inv
             qq = np.cross(s, e1)
-            v = (qq @ d) * inv
+            v = np.sum(qq * d, axis=-1) * inv
             t = np.einsum("ij,ij->i", e2, qq) * inv
             hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
             votes[i] += int(hit.sum()) % 2

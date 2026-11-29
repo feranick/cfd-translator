@@ -212,12 +212,7 @@ def study_format() -> dict:
 
 
 # ---- validation --------------------------------------------------------------------------------
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
-def _vec(v, n=3) -> bool:
-    return isinstance(v, (list, tuple)) and len(v) == n and all(_num(x) for x in v)
+from .io_util import is_num as _num, is_vec as _vec  # noqa: E402
 
 
 def _stl_errors(g: dict, st: dict) -> list[str]:
@@ -565,53 +560,44 @@ def bc_names(study: dict) -> list[str]:
     return out
 
 
-def validate_study(st: dict) -> dict:
-    errs, warns = [], []
-    if not isinstance(st, dict):
-        return {"ok": False, "errors": ["a study is a dict"], "warnings": []}
-    if "bubbles" in st:                        # bubble tracking through another run's fields: its own block
-        from .bubbles import errors as bubble_errors
-        e = bubble_errors(st)
-        return {"ok": not e, "errors": e, "warnings": []}
-    for k in st:
-        if k not in STUDY_KEYS:
-            errs.append(f"unknown key {k!r} (keys: {sorted(STUDY_KEYS)})")
-    if st.get("analysis", "steady") != "steady":
-        errs.append("analysis: only 'steady' for now")
+def _validate_geometry(st: dict, errs: list[str]) -> str | None:
     g = st.get("geometry")
-    geo_kind = None
     if not isinstance(g, dict):
         errs.append("geometry: {'goal': ...} | {'step': path} | {'box': [lx, ly, lz]} | {'cylinder': [r, h]} | {'annulus': [r_in, r_out, h]}")
-    else:
-        kinds = [k for k in ("goal", "step", "box", "cylinder", "annulus", "stl") if k in g]
-        if len(kinds) != 1:
-            errs.append(f"geometry: give exactly one of goal, step, stl, box, cylinder, annulus (got {kinds or list(g)})")
-        else:
-            geo_kind = kinds[0]
-            if geo_kind == "box" and (not _vec(g["box"]) or min(g["box"]) <= 0):
-                errs.append("geometry.box: [lx, ly, lz] positive (mm)")
-            if geo_kind == "cylinder" and (not _vec(g["cylinder"], 2) or min(g["cylinder"]) <= 0):
-                errs.append("geometry.cylinder: [r, h] positive (mm), axis Z, base on z = 0")
-            if geo_kind == "annulus" and (not _vec(g["annulus"], 3) or min(g["annulus"]) <= 0
-                                          or g["annulus"][0] >= g["annulus"][1]):
-                errs.append("geometry.annulus: [r_in, r_out, h] positive with r_in < r_out (mm), axis Z, base on z = 0")
-            if geo_kind == "step" and not isinstance(g["step"], str):
-                errs.append("geometry.step: a path to a STEP file (mm)")
-            elif geo_kind == "step" and (st.get("domain") or {}).get("kind") != "external":
-                ns = _step_solids(g["step"])
-                if ns and ns > 1:
-                    errs.append(f"geometry.step: the file has {ns} solids; internal flow meshes one fluid body: fuse "
-                                "them into one solid (build123d-translator 'combine' / your CAD's union) and export again")
-            extra = set(g) - {"stl", "scale", "groups"} if geo_kind == "stl" else set()
-            if extra:
-                errs.append(f"geometry: unknown key(s) {sorted(extra)} with {geo_kind}" +
-                            (" (stl takes scale and groups)" if geo_kind == "stl" else ""))
-            if geo_kind == "stl":
-                errs += _stl_errors(g, st)
-            if geo_kind == "goal" and not isinstance(g["goal"], dict):
-                errs.append("geometry.goal: a build123d-translator goal {'features': [...]}")
-            elif geo_kind == "goal":
-                errs += _goal_errors(g["goal"])
+        return None
+    kinds = [k for k in ("goal", "step", "box", "cylinder", "annulus", "stl") if k in g]
+    if len(kinds) != 1:
+        errs.append(f"geometry: give exactly one of goal, step, stl, box, cylinder, annulus (got {kinds or list(g)})")
+        return None
+    geo_kind = kinds[0]
+    if geo_kind == "box" and (not _vec(g["box"]) or min(g["box"]) <= 0):
+        errs.append("geometry.box: [lx, ly, lz] positive (mm)")
+    if geo_kind == "cylinder" and (not _vec(g["cylinder"], 2) or min(g["cylinder"]) <= 0):
+        errs.append("geometry.cylinder: [r, h] positive (mm), axis Z, base on z = 0")
+    if geo_kind == "annulus" and (not _vec(g["annulus"], 3) or min(g["annulus"]) <= 0
+                                  or g["annulus"][0] >= g["annulus"][1]):
+        errs.append("geometry.annulus: [r_in, r_out, h] positive with r_in < r_out (mm), axis Z, base on z = 0")
+    if geo_kind == "step" and not isinstance(g["step"], str):
+        errs.append("geometry.step: a path to a STEP file (mm)")
+    elif geo_kind == "step" and (st.get("domain") or {}).get("kind") != "external":
+        ns = _step_solids(g["step"])
+        if ns and ns > 1:
+            errs.append(f"geometry.step: the file has {ns} solids; internal flow meshes one fluid body: fuse "
+                        "them into one solid (build123d-translator 'combine' / your CAD's union) and export again")
+    extra = set(g) - {"stl", "scale", "groups"} if geo_kind == "stl" else set()
+    if extra:
+        errs.append(f"geometry: unknown key(s) {sorted(extra)} with {geo_kind}" +
+                    (" (stl takes scale and groups)" if geo_kind == "stl" else ""))
+    if geo_kind == "stl":
+        errs += _stl_errors(g, st)
+    if geo_kind == "goal" and not isinstance(g["goal"], dict):
+        errs.append("geometry.goal: a build123d-translator goal {'features': [...]}")
+    elif geo_kind == "goal":
+        errs += _goal_errors(g["goal"])
+    return geo_kind
+
+
+def _validate_domain_fluid_model(st: dict, errs: list[str]) -> tuple[bool, bool, str]:
     d = st.get("domain", {"kind": "internal"})
     external = False
     if not isinstance(d, dict) or d.get("kind", "internal") not in ("internal", "external"):
@@ -649,7 +635,10 @@ def validate_study(st: dict) -> dict:
     model = st.get("model", "laminar")
     if model not in MODELS:
         errs.append(f"model: one of {list(MODELS)}")
-    # bcs
+    return external, two_d, model
+
+
+def _validate_bcs(st: dict, external: bool, model: str, errs: list[str], warns: list[str]) -> tuple[list, list[str]]:
     bcs = st.get("bcs")
     if not isinstance(bcs, list) or not bcs:
         errs.append("bcs: a non-empty list of boundary conditions")
@@ -715,7 +704,11 @@ def validate_study(st: dict) -> dict:
         errs.append("bcs: an inlet needs an outlet or an opening for the flow to leave")
     if model != "laminar" and "inlet" not in kinds:
         warns.append("kOmegaSST without an inlet: turbulence initial values use reference.velocity (or 1 m/s)")
-    # mesh
+    return bcs, names
+
+
+def _validate_mesh(st: dict, geo_kind: str | None, external: bool, two_d: bool,
+                   errs: list[str], warns: list[str]) -> dict:
     m = st.get("mesh", {})
     if not isinstance(m, dict):
         errs.append("mesh: a dict")
@@ -838,7 +831,10 @@ def validate_study(st: dict) -> dict:
             errs.append("mesh.refine: [{size (mm), and at: [x, y, z] + r (sphere) | box: [x0, y0, z0, x1, y1, z1] | "
                         "cylinder: {center, axis, radius, inner_radius (a hollow cylinder; 0 <= inner < radius), span: [s0, s1]} | "
                         "distance: mm from the part}]")
-    # solve
+    return m
+
+
+def _validate_solve(st: dict, model: str, errs: list[str], warns: list[str]):
     s = st.get("solve", {})
     if not isinstance(s, dict):
         errs.append("solve: a dict")
@@ -970,9 +966,10 @@ def validate_study(st: dict) -> dict:
                              f"solve.{k}: not used by a transient run")
     elif model == "kOmegaSSTDES":
         errs.append("model kOmegaSSTDES is a transient model: add solve.transient {end_time, ...}")
-    if "queue" in st and not isinstance(st["queue"], bool):
-        errs.append("queue: true (always a SLURM job) or false (always local)")
-    # energy, conditions, gravity
+    return s, tr
+
+
+def _validate_energy_conditions(st: dict, errs: list[str], warns: list[str]) -> None:
     energy = st.get("energy", False)
     if not isinstance(energy, bool):
         errs.append("energy: true or false")
@@ -994,7 +991,9 @@ def validate_study(st: dict) -> dict:
             errs.append("gravity (buoyancy) needs energy: true")
     if energy and st.get("rotating"):
         errs.append("rotating zones (MRF) are incompressible only for now; remove energy or the zone")
-    # rotating zones
+
+
+def _validate_rotating(st: dict, bcs: list, tr, two_d: bool, errs: list[str], warns: list[str]) -> list[str]:
     rot = st.get("rotating", [])
     znames = []
     if not isinstance(rot, list):
@@ -1051,7 +1050,7 @@ def validate_study(st: dict) -> dict:
                 if cov:
                     ax = np.asarray(zs["axis"], float)
                     ax = ax / np.linalg.norm(ax)
-                    nm = next((c for c, e in zip("xyz", np.eye(3)) if ax @ e > 1 - 1e-9), None)
+                    nm = next((c for c, e in zip("xyz", np.eye(3)) if float(np.sum(ax * e)) > 1 - 1e-9), None)
                     warns.append(coverage_message(zs["name"], cov, nm or "s", zs.get("motion", "mrf")))
         except Exception:  # noqa: BLE001 (a warning must never fail a validation)
             pass
@@ -1067,43 +1066,10 @@ def validate_study(st: dict) -> dict:
         r = b.get("rotation") if isinstance(b, dict) else None
         if isinstance(r, str) and r not in znames:
             errs.append(f"bcs[{i}].rotation: {r!r} is not a rotating zone ({znames or 'none defined'})")
-    # cavitation (cavitation.py)
-    from .cavitation import errors as _cavitation_errors
-    errs += _cavitation_errors(st)
-    from .twophase import errors as _twophase_errors, region_errors as _region_errors
-    errs += _twophase_errors(st)                          # gas-liquid with slip (twophase.py)
-    errs += _region_errors(st.get("regions"), "regions")
-    if st.get("regions") and not znames and not st.get("two_phase"):
-        errs.append("regions: the swirl is taken about a rotating zone's axis; define one in 'rotating'")
-    for i, r in enumerate(st.get("regions") or [] if isinstance(st.get("regions"), list) else []):
-        if isinstance(r, dict) and r.get("zone") is not None and r["zone"] not in znames:
-            errs.append(f"regions[{i}].zone: {r['zone']!r} is not a rotating zone ({znames or 'none defined'})")
-    from .onset import errors as _onset_errors
-    errs += _onset_errors(st)
-    from .freeflow import errors as _ff_errors
-    errs += _ff_errors(st)
-    trs = (st.get("solve") or {}).get("transient")
-    if isinstance(trs, dict) and "cells_per_step" in trs:
-        v = trs["cells_per_step"]
-        if v is not None and not (_num(v) and 0.25 <= v <= 50):
-            errs.append("solve.transient.cells_per_step: the interface cells the rotor may pass per step, 0.25-50 "
-                        "(default 2), or null for no cap")
-        elif not any(isinstance(z, dict) and z.get("motion") == "sliding" for z in st.get("rotating") or []):
-            errs.append("solve.transient.cells_per_step: only with a sliding zone (rotating[].motion 'sliding')")
-    if isinstance(trs, dict) and "locator" in trs:
-        from .locator import errors as _loc_errors
-        errs += _loc_errors(trs)
-        if trs.get("locator") and not any(isinstance(z, dict) and z.get("motion") == "sliding"
-                                          for z in st.get("rotating") or []):
-            errs.append("solve.transient.locator: only with a sliding zone (rotating[].motion 'sliding')")
-    from .sections import errors as _sec_errors
-    errs += _sec_errors(st)
-    from .esi import errors as _esi_errors
-    errs += _esi_errors(st)
-    # images
-    if "images" in st:
-        errs += image_errors(st["images"], two_d, _field_names(st), bool((st.get("reference") or {}).get("velocity")))
-    # reference, probes, expect
+    return znames
+
+
+def _validate_ref_probes_expect(st: dict, errs: list[str]) -> None:
     ref = st.get("reference", {})
     if not isinstance(ref, dict):
         errs.append("reference: a dict")
@@ -1147,6 +1113,66 @@ def validate_study(st: dict) -> dict:
             errs.append(f"expect[{i}]: {{quantity: dotted path, value: number, tol (relative) or abs}}")
         elif ("tol" in e and (not _num(e["tol"]) or e["tol"] <= 0)) or ("abs" in e and (not _num(e["abs"]) or e["abs"] <= 0)):
             errs.append(f"expect[{i}]: tol and abs are positive")
+
+
+def validate_study(st: dict) -> dict:
+    errs, warns = [], []
+    if not isinstance(st, dict):
+        return {"ok": False, "errors": ["a study is a dict"], "warnings": []}
+    if "bubbles" in st:                        # bubble tracking through another run's fields: its own block
+        from .bubbles import errors as bubble_errors
+        e = bubble_errors(st)
+        return {"ok": not e, "errors": e, "warnings": []}
+    for k in st:
+        if k not in STUDY_KEYS:
+            errs.append(f"unknown key {k!r} (keys: {sorted(STUDY_KEYS)})")
+    if st.get("analysis", "steady") != "steady":
+        errs.append("analysis: only 'steady' for now")
+    geo_kind = _validate_geometry(st, errs)
+    external, two_d, model = _validate_domain_fluid_model(st, errs)
+    bcs, names = _validate_bcs(st, external, model, errs, warns)
+    m = _validate_mesh(st, geo_kind, external, two_d, errs, warns)
+    _, tr = _validate_solve(st, model, errs, warns)
+    if "queue" in st and not isinstance(st["queue"], bool):
+        errs.append("queue: true (always a SLURM job) or false (always local)")
+    _validate_energy_conditions(st, errs, warns)
+    znames = _validate_rotating(st, bcs, tr, two_d, errs, warns)
+    # domain-specific validators
+    from .cavitation import errors as _cavitation_errors
+    errs += _cavitation_errors(st)
+    from .twophase import errors as _twophase_errors, region_errors as _region_errors
+    errs += _twophase_errors(st)                          # gas-liquid with slip (twophase.py)
+    errs += _region_errors(st.get("regions"), "regions")
+    if st.get("regions") and not znames and not st.get("two_phase"):
+        errs.append("regions: the swirl is taken about a rotating zone's axis; define one in 'rotating'")
+    for i, r in enumerate(st.get("regions") or [] if isinstance(st.get("regions"), list) else []):
+        if isinstance(r, dict) and r.get("zone") is not None and r["zone"] not in znames:
+            errs.append(f"regions[{i}].zone: {r['zone']!r} is not a rotating zone ({znames or 'none defined'})")
+    from .onset import errors as _onset_errors
+    errs += _onset_errors(st)
+    from .freeflow import errors as _ff_errors
+    errs += _ff_errors(st)
+    trs = (st.get("solve") or {}).get("transient")
+    if isinstance(trs, dict) and "cells_per_step" in trs:
+        v = trs["cells_per_step"]
+        if v is not None and not (_num(v) and 0.25 <= v <= 50):
+            errs.append("solve.transient.cells_per_step: the interface cells the rotor may pass per step, 0.25-50 "
+                        "(default 2), or null for no cap")
+        elif not any(isinstance(z, dict) and z.get("motion") == "sliding" for z in st.get("rotating") or []):
+            errs.append("solve.transient.cells_per_step: only with a sliding zone (rotating[].motion 'sliding')")
+    if isinstance(trs, dict) and "locator" in trs:
+        from .locator import errors as _loc_errors
+        errs += _loc_errors(trs)
+        if trs.get("locator") and not any(isinstance(z, dict) and z.get("motion") == "sliding"
+                                          for z in st.get("rotating") or []):
+            errs.append("solve.transient.locator: only with a sliding zone (rotating[].motion 'sliding')")
+    from .sections import errors as _sec_errors
+    errs += _sec_errors(st)
+    from .esi import errors as _esi_errors
+    errs += _esi_errors(st)
+    if "images" in st:
+        errs += image_errors(st["images"], two_d, _field_names(st), bool((st.get("reference") or {}).get("velocity")))
+    _validate_ref_probes_expect(st, errs)
     # combinations
     if two_d and geo_kind == "cylinder" and not external:
         errs.append("2d: an internal cylinder (axis Z) is not a 2D section; use a box, a goal, or external flow")

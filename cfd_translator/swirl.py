@@ -45,7 +45,7 @@ def sums(C_mm: np.ndarray, V_mm3: np.ndarray, U: np.ndarray, w: np.ndarray | Non
     sum wV omega r^2, cells]."""
     a, o, om = fr["axis"], fr["center_mm"], fr["omega"]
     d = (np.asarray(C_mm, float) - o) * SCALE
-    rvec = d - np.outer(d @ a, a)
+    rvec = d - np.outer(np.sum(d * a, axis=-1), a)
     r = np.linalg.norm(rvec, axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
         et = np.cross(a, rvec) / r[:, None]

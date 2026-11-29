@@ -85,7 +85,8 @@ def _cli(*args, timeout=60):
     return r
 
 
-def test_submit_then_collected_by_a_new_process(slurm):
+def test_submit_then_collected_by_a_new_process(slurm, monkeypatch):
+    monkeypatch.setenv("FAKE_SBATCH_DELAY", "1")
     st = dict(COUETTE, queue=True)                     # the reference solver would otherwise run locally
     r = api.run({"couette": st}, "ref", wait=0)
     req = Path(r["request"])

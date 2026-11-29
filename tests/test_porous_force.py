@@ -34,7 +34,7 @@ def _setup(tmp_path, **zone):
         f = np.arange(P["start"], P["start"] + P["n"])
         kind = plan["patches"][P["name"]]["kind"]
         pb = {"inlet": np.full(len(f), DP / RHO), "outlet": np.zeros(len(f))}.get(kind, p[mesh.owner[f]])
-        pat[P["name"]] = {"U": np.tile([UP, 0, 0], (len(f), 1)), "p": pb, "phi": g["Sf"][f] @ [UP, 0, 0] * 1e-6,
+        pat[P["name"]] = {"U": np.tile([UP, 0, 0], (len(f), 1)), "p": pb, "phi": np.sum(g["Sf"][f] * [UP, 0, 0], axis=-1) * 1e-6,
                           "wss": None, "nut": None}
     ext = dict(st, domain={"kind": "external", "box": [-100, -5, 0, 100, 5, 1]},
                reference={"velocity": UP, "area": 10.0, "length": 50.0})

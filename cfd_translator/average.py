@@ -511,9 +511,9 @@ def body_force_series(case: Path, plan: dict, res: dict, cal, tr: bool):
     d, l = np.asarray(co["drag_dir"], float), np.asarray(co["lift_dir"], float)
     qa = float(co["q_Pa"]) * float(co["area_m2"])
     cd_ref = co.get("cd")
-    s = cal(its, (Fh @ d) / qa, cd_ref)
+    s = cal(its, np.sum(Fh * d, axis=-1) / qa, cd_ref)
     if s is None:
-        return None, porous_note, [f"averaging: the monitored drag at the last iteration ({float(Fh[-1] @ d) / qa:.6g}) "
+        return None, porous_note, [f"averaging: the monitored drag at the last iteration ({float(np.sum(Fh[-1] * d)) / qa:.6g}) "
                                    f"does not match the fields' cd ({cd_ref}); its history is not used"]
     return (its, s * Fh, d, l, qa, s), porous_note, []
 
@@ -558,7 +558,7 @@ def average_results(case: Path, plan: dict, res: dict) -> tuple[dict | None, lis
         its, M = got
         zp = plan["zones"][zn]
         a = np.asarray(zp["axis"], float)
-        T = M @ a
+        T = np.sum(M * a, axis=-1)
         ref = (res.get("rotating") or {}).get(zn, {}).get("torque_Nm")
         # walls the monitor did not hold (runs before 2026.11.03.5: own-rotation walls at the zone's speed, such
         # as an impeller's back shroud): their torque from the final fields, added as a constant
@@ -629,8 +629,8 @@ def average_results(case: Path, plan: dict, res: dict) -> tuple[dict | None, lis
     warns += w_
     if got is not None:
         its, F, d, l, qa, _ = got
-        series["cd"] = (its, (F @ d) / qa)
-        series["cl"] = (its, (F @ l) / qa)
+        series["cd"] = (its, np.sum(F * d, axis=-1) / qa)
+        series["cl"] = (its, np.sum(F * l, axis=-1) / qa)
     if not series:
         return None, warns
     # derived: power, head, efficiency
@@ -812,7 +812,7 @@ def window_average(folder: Path, name: str, study: dict, t0: float, t1: float | 
     if got is None:
         return {"error": "; ".join(w) or "no force coefficients in this result (reference velocity and area)"}
     t, F, d, l, qa, sc = got
-    cd_all, cl_all = (F @ d) / qa, (F @ l) / qa
+    cd_all, cl_all = np.sum(F * d, axis=-1) / qa, np.sum(F * l, axis=-1) / qa
     period, fq_run = run_period({"cd": (t, cd_all), "cl": (t, cl_all)}, cfg)
     t1 = float(t[-1]) if t1 is None else float(t1)
     m = (t >= float(t0)) & (t <= t1)
@@ -824,7 +824,7 @@ def window_average(folder: Path, name: str, study: dict, t0: float, t1: float | 
     cd_scale = float(np.abs(cd_all).mean())         # as the run's own: cl judged against the whole run's drag
     st_cd = time_window_stats(tt, cd_all[m], wcfg, None, period)
     st_cl = time_window_stats(tt, cl_all[m], wcfg, cd_scale, period)
-    fd = float(np.abs(F @ d).mean())
+    fd = float(np.abs(np.sum(F * d, axis=-1)).mean())
     out = {"window_s": [float(t0), t1], "samples_s": [_r(tt[0]), _r(tt[-1])], "available_s": [_r(t[0]), _r(t[-1])],
            "time_steps": int(m.sum()), "cd": st_cd, "cl": st_cl,
            "force_N": {k: time_window_stats(tt, F[m][:, i], wcfg, fd, period) for i, k in enumerate(("fx", "fy", "fz"))},
@@ -863,8 +863,8 @@ def window_average(folder: Path, name: str, study: dict, t0: float, t1: float | 
         Fp = sc * Fp[mp]
         tpm = tp[mp]
         pf[p.name[len("cfdtFp_"):]] = {
-            "cd": time_window_stats(tpm, (Fp @ d) / qa, wcfg, cd_scale, period),
-            "cl": time_window_stats(tpm, (Fp @ l) / qa, wcfg, cd_scale, period),
+            "cd": time_window_stats(tpm, np.sum(Fp * d, axis=-1) / qa, wcfg, cd_scale, period),
+            "cl": time_window_stats(tpm, np.sum(Fp * l, axis=-1) / qa, wcfg, cd_scale, period),
             "force_N": {k: (time_window_stats(tpm, Fp[:, i], wcfg, fd, period) or {}).get("mean")
                         for i, k in enumerate(("fx", "fy", "fz"))}}
     if pf:

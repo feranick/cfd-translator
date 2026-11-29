@@ -49,12 +49,15 @@ REF_TOL = 0.02                         # single-phase consistency at a gas fract
 SWIRL_TOL = 0.02                       # and each region's mean tangential velocity (pump chat, 21 Nov 2026)
 
 
+from .io_util import is_num, is_vec
+
+
 def _num(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+    return is_num(x, finite=True)
 
 
 def _vec(x, n=3) -> bool:
-    return isinstance(x, (list, tuple)) and len(x) == n and all(_num(v) for v in x)
+    return is_vec(x, n=n, finite=True)
 
 
 def settings(study: dict) -> dict:
@@ -303,7 +306,7 @@ def region_cells(r: dict, C: np.ndarray) -> np.ndarray:
     a = np.asarray(c.get("axis", [0, 0, 1]), float)
     a /= np.linalg.norm(a)
     d = C - np.asarray(c.get("center", [0, 0, 0]), float)
-    s = d @ a
+    s = np.sum(d * a, axis=-1)
     rad = np.linalg.norm(d - np.outer(s, a), axis=1)
     s0, s1 = c.get("span", [-np.inf, np.inf])
     return np.nonzero((rad <= float(c["radius"])) & (rad >= float(c.get("inner_radius", 0) or 0))
@@ -378,7 +381,7 @@ def write_euler(study, mesh, patches, case, plan, zones, g, q) -> dict:
     a0 = float(ini.get("gas_fraction", 0.0))
     alpha = np.full(nc, a0)
     if "fill_level_mm" in ini:
-        alpha[(C @ up) > float(ini["fill_level_mm"])] = 1.0
+        alpha[np.sum(C * up, axis=-1) > float(ini["fill_level_mm"])] = 1.0
     rho_g0 = p0 / (R_AIR * T)
     disp = alpha < 0.5
     plan_e = {"phases": ["air", "water"], "d_mm": cfg["d_mm"], "drag": cfg["drag"], "Cvm": cfg["Cvm"],
@@ -802,7 +805,7 @@ def _moment_axis(case: Path, mon: dict, plan: dict, t0):
             if s is None:
                 continue
             t, v = s
-            mz = v @ ax
+            mz = np.sum(v * ax, axis=-1)
             tot += _mean(t, mz, t0)
             ser = (t, mz if ser is None else np.interp(t, ser[0], ser[1]) + mz)
         w = float(plan["zones"][zn]["omega_rad_s"])
@@ -893,7 +896,7 @@ def results(case: Path, study: dict, plan: dict) -> tuple[dict, list]:
                 up = -gv / gm
                 ci = np.asarray(plan["patches"][ins[0]].get("centroid_mm", [0, 0, 0]), float) * SCALE
                 co = np.asarray(plan["patches"][outs[0]].get("centroid_mm", [0, 0, 0]), float) * SCALE
-                dz = float((co - ci) @ up)
+                dz = float(np.sum((co - ci) * up))
             rl = e["rho_l"]
             ui = float(plan["inlets"][ins[0]].get("U_mean", 0.0))
             head = (pout - pin) / (rl * G0) + dz - ui ** 2 / (2 * G0)

@@ -223,7 +223,8 @@ def import_request(path: str, name: str | None = None) -> dict:
                 if len(tops) != 1:
                     return {"error": f"{src.name}: expected one request folder, found {sorted(tops)}"}
                 top = tops.pop()
-                tar.extractall(tmp, members=list(_safe_members(tar, top)))
+                kw = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+                tar.extractall(tmp, members=list(_safe_members(tar, top)), **kw)
         except (tarfile.TarError, ValueError) as exc:
             return {"error": f"{src.name}: not a cfdt pack ({exc})"}
         got = tmp / top

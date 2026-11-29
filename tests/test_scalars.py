@@ -63,7 +63,7 @@ def _plug(tmp_path, st, cfun):
     for P in mesh.patches:
         f = np.arange(P["start"], P["start"] + P["n"])
         Sf = g["Sf"][f] * 1e-6
-        phi = Sf @ np.array([U, 0, 0])
+        phi = np.sum(Sf * np.array([U, 0, 0]), axis=-1)
         pf[P["name"]] = {"phi": phi, "nut": None, "U": np.tile([U, 0, 0], (len(f), 1)), "p": np.zeros(len(f))}
         for n in plan["scalars"]:
             if P["name"] == "inlet":

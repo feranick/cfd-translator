@@ -759,7 +759,7 @@ def test_external_y_plus_marks_the_part_walls(tmp_path):
         wall = P["type"] == "wall"
         Ub = np.zeros((P["n"], 3)) if wall or P["type"] == "empty" else np.tile(U, (P["n"], 1))
         fields["patches"][P["name"]] = {
-            "U": Ub, "p": np.zeros(P["n"]), "phi": (Ub @ np.zeros(3)) if wall else g["Sf"][f] @ U * 1e-6,
+            "U": Ub, "p": np.zeros(P["n"]), "phi": np.sum(Ub * np.zeros(3), axis=-1) if wall else np.sum(g["Sf"][f] * U, axis=-1) * 1e-6,
             "wss": np.tile([-1e-3, 0.0, 0.0], (P["n"], 1)) if wall else None, "nut": None, "yPlus": None}
     res, warns = results(ext, mesh, plan, fields)
     yp = res["y_plus"]

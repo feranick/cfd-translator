@@ -49,8 +49,11 @@ H_AIR_25C = 0.79 * 6.4e-6 + 0.21 * 1.3e-5
 H_AIR_VANTHOFF_K = 1500.0
 
 
+from .io_util import is_num
+
+
 def _num(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and np.isfinite(x)
+    return is_num(x, finite=True)
 
 
 def water_vapour(T_C: float) -> dict:

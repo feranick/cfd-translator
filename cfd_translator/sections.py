@@ -78,8 +78,11 @@ def errors(study: dict) -> list[str]:
     return errs
 
 
+from .io_util import is_num, is_vec
+
+
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
+    return is_num(v, finite=True)
 
 
 def _box(b) -> bool:
@@ -87,7 +90,7 @@ def _box(b) -> bool:
 
 
 def _vec(v) -> bool:
-    return isinstance(v, (list, tuple)) and len(v) == 3 and all(_num(x) for x in v)
+    return is_vec(v, finite=True)
 
 
 def _plane(pl: dict):
@@ -120,7 +123,7 @@ def _regions(s: dict, p0, n, Cf, grow: float = 0.0) -> list:
         c = np.asarray(d["center"], float)
         c = c - np.dot(c - p0, n) * n                     # the centre on the plane
         r = Cf - c
-        r = r - np.outer(r @ n, n)
+        r = r - np.outer(np.sum(r * n, axis=-1), n)
         out.append((d.get("name") or f"disc{j + 1}", np.linalg.norm(r, axis=1) <= float(d["radius"]) + grow))
     return out
 
@@ -146,7 +149,7 @@ def results(study: dict, mesh, plan: dict, fields: dict) -> tuple[dict, list]:
     out, warns = {}, []
     for s in secs:
         p0, n = _plane(s["plane"])
-        do, dn = (C[own] - p0) @ n, (C[nei] - p0) @ n
+        do, dn = np.sum((C[own] - p0) * n, axis=-1), np.sum((C[nei] - p0) * n, axis=-1)
         cross = (do < 0) != (dn < 0)
         sign = np.where(do < 0, 1.0, -1.0)                 # owner below the plane: phi counts along the normal
         parts = {}
@@ -180,7 +183,7 @@ def results(study: dict, mesh, plan: dict, fields: dict) -> tuple[dict, list]:
 
 def _flows(f, sign, phi, Sf, n, alpha, aphi, pa, own, nei, vf, gas) -> dict:
     q = sign[f] * phi[f]
-    area = float(np.abs(Sf[f] @ n).sum())
+    area = float(np.abs(np.sum(Sf[f] * n, axis=-1)).sum())
     rec = {"faces": int(len(f)), "area_mm2": float(f"{area:.5g}"),
            "flow_m3s": float(f"{q.sum():.6g}"), "flow_m3h": float(f"{q.sum() * 3600:.5g}"),
            "forward_m3s": float(f"{q[q > 0].sum():.5g}"), "backward_m3s": float(f"{q[q < 0].sum():.5g}")}

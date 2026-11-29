@@ -591,7 +591,7 @@ def annulus_tris(p1, p2, r_in: float, r_out: float, cell: float):
     c = P.mean(axis=1)
     nv = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
     d = c - p1
-    ax = d @ a
+    ax = np.sum(d * a, axis=-1)
     rad = d - np.outer(ax, a)
     rn = np.linalg.norm(rad, axis=1)
     mid = 0.5 * (r_in + r_out)
@@ -815,7 +815,7 @@ def _near_zone_edge(z: dict, x: np.ndarray, tol: float) -> bool:
         a = p2 - p1
         L = float(np.linalg.norm(a))
         a = a / L
-        s_ = float((x - p1) @ a)
+        s_ = float(np.sum((x - p1) * a))
         r = float(np.linalg.norm((x - p1) - s_ * a))
         R = float(z["radius"])
         side = abs(r - R) <= tol and -tol <= s_ <= L + tol

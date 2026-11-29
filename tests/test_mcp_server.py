@@ -95,7 +95,8 @@ def test_errors_reach_the_caller_as_tool_errors(monkeypatch):
     monkeypatch.setitem(M._STATE, "serving", False)
     with pytest.raises(Exception) as e:
         _call("get_image", {"path": "/etc/passwd"})
-    assert type(e.value).__name__ == "ToolError" and "ValueError: no image /etc/passwd" in str(e.value)
+    expected = f"ValueError: no image {Path('/etc/passwd').resolve()}"
+    assert type(e.value).__name__ == "ToolError" and expected in str(e.value)
 
 
 def test_no_test_ends_the_process():

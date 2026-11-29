@@ -86,20 +86,20 @@ def inlet_shape(mesh, faces: np.ndarray, two_d: bool, profile: str):
     edges = _boundary_edges(rings)
     perim = float(np.linalg.norm(mesh.points[edges[:, 0]] - mesh.points[edges[:, 1]], axis=1).sum())
     Atot = float(A.sum())
-    planar = bool(np.all(n @ n[0] > 1 - 1e-6))
+    planar = bool(np.all(np.sum(n * n[0], axis=-1) > 1 - 1e-6))
     if two_d:
         t = np.cross([0, 0, 1.0], n[0])
         if np.linalg.norm(t) < 1e-9:
             raise MeshError("2d inlet faces must be edge-on (normal in the XY plane)")
         t /= np.linalg.norm(t)
-        s = P @ t
+        s = np.sum(P * t, axis=-1)
         W = float(s.max() - s.min())
         dh = 2 * W * SCALE
         desc = {"shape": "2D channel", "width_mm": W}
         if profile == "parabolic":
             if not planar:
                 raise MeshError("a parabolic 2D inlet must be straight")
-            sc = Cf @ t
+            sc = np.sum(Cf * t, axis=-1)
             mid = 0.5 * (s.max() + s.min())
             rel = np.clip(1 - (2 * (sc - mid) / W) ** 2, 0, None)
         else:
@@ -113,9 +113,9 @@ def inlet_shape(mesh, faces: np.ndarray, two_d: bool, profile: str):
                 raise MeshError("a parabolic inlet must be planar")
             e1, e2 = _plane_frame(n[0])
             c0 = (Cf * A[:, None]).sum(axis=0) / Atot
-            u, v = (P - c0) @ e1, (P - c0) @ e2
+            u, v = np.sum((P - c0) * e1, axis=-1), np.sum((P - c0) * e2, axis=-1)
             R = float(np.sqrt(u * u + v * v).max())
-            uc, vc = (Cf - c0) @ e1, (Cf - c0) @ e2
+            uc, vc = np.sum((Cf - c0) * e1, axis=-1), np.sum((Cf - c0) * e2, axis=-1)
             if abs(Atot / (np.pi * R * R) - 1) < 0.03:
                 rel = np.clip(1 - (uc * uc + vc * vc) / R ** 2, 0, None)
                 desc = {"shape": "circle", "radius_mm": R}
@@ -123,13 +123,13 @@ def inlet_shape(mesh, faces: np.ndarray, two_d: bool, profile: str):
                 # rectangle: principal axes of the boundary points
                 w, V = np.linalg.eigh(np.cov(np.column_stack([u, v]).T))
                 a1 = V[:, 1]
-                pu, pv = np.column_stack([u, v]) @ a1, np.column_stack([u, v]) @ np.array([-a1[1], a1[0]])
+                pu, pv = np.sum(np.column_stack([u, v]) * a1, axis=-1), np.sum(np.column_stack([u, v]) * np.array([-a1[1], a1[0]]), axis=-1)
                 la, lb = float(pu.max() - pu.min()), float(pv.max() - pv.min())
                 if abs(Atot / (la * lb) - 1) > 0.03:
                     raise MeshError("a parabolic inlet must be a circle, a rectangle, or 2D (this one is neither)")
                 q = np.column_stack([uc, vc])
-                y = q @ a1 - 0.5 * (pu.max() + pu.min())
-                z = q @ np.array([-a1[1], a1[0]]) - 0.5 * (pv.max() + pv.min())
+                y = np.sum(q * a1, axis=-1) - 0.5 * (pu.max() + pu.min())
+                z = np.sum(q * np.array([-a1[1], a1[0]]), axis=-1) - 0.5 * (pv.max() + pv.min())
                 a, b = la / 2, lb / 2
                 acc = np.zeros(len(faces))
                 for i in range(1, 80, 2):
@@ -149,7 +149,7 @@ def swirl_velocity(Cf_mm: np.ndarray, spec: dict) -> np.ndarray:
     a = np.asarray(spec["axis"], float)
     a /= np.linalg.norm(a)
     d = (Cf_mm - np.asarray(spec.get("center", [0, 0, 0]), float)) * SCALE
-    r = d - np.outer(d @ a, a)                                     # radial vector, m
+    r = d - np.outer(np.sum(d * a, axis=-1), a)                    # radial vector, m
     t = np.cross(a, r)                                             # |t| = r
     if "rpm" in spec:
         return float(spec["rpm"]) * 2 * np.pi / 60 * t
@@ -173,13 +173,13 @@ def _same_rotation(spec: dict, zp: dict) -> bool:
     a /= np.linalg.norm(a)
     b = np.asarray(zp["axis"], float)
     b /= np.linalg.norm(b)
-    if "rpm" not in spec or abs(a @ b) < 1 - 1e-9:
+    if "rpm" not in spec or abs(float(np.sum(a * b))) < 1 - 1e-9:
         return False
-    w = float(spec["rpm"]) * 2 * np.pi / 60 * (1.0 if a @ b > 0 else -1.0)     # -axis at -rpm is the same turn
+    w = float(spec["rpm"]) * 2 * np.pi / 60 * (1.0 if float(np.sum(a * b)) > 0 else -1.0)     # -axis at -rpm is the same turn
     if abs(w - zp["omega_rad_s"]) > 1e-9 * max(abs(w), 1.0):
         return False
     d = np.asarray(zp["center_mm"], float) - np.asarray(spec.get("center", [0, 0, 0]), float)
-    return float(np.linalg.norm(d - (d @ a) * a)) < 1e-6
+    return float(np.linalg.norm(d - float(np.sum(d * a)) * a)) < 1e-6
 
 
 def same_speed_walls(named_bcs: list, zp: dict) -> list:
@@ -192,7 +192,7 @@ def rotation_key(axis, center) -> str:
     a = np.asarray(axis, float)
     a = a / np.linalg.norm(a)
     c = np.asarray(center if center is not None else [0, 0, 0], float)
-    c = c - (c @ a) * a                                          # the axis line, not a point on it
+    c = c - float(np.sum(c * a)) * a                             # the axis line, not a point on it
     return ",".join(f"{v:.6g}" for v in np.concatenate([a, c]) + 0.0)
 
 
@@ -380,7 +380,7 @@ def _check_rotating_wall(nm: str, zn: str, f, mesh, g, zones: dict, plan: dict) 
     a = np.asarray(z["axis"], float)
     a /= np.linalg.norm(a)
     d = g["Cf"][f[out]] - np.asarray(z.get("center", [0, 0, 0]), float)
-    ax = d @ a
+    ax = np.sum(d * a, axis=-1)
     rad = np.linalg.norm(d - np.outer(ax, a), axis=1)
     s0, s1 = z.get("span", [-np.inf, np.inf])
     beyond = np.maximum.reduce([rad - float(z["radius"]), s0 - ax, ax - s1, np.zeros(len(ax))])
@@ -485,7 +485,7 @@ def write_case(study: dict, mesh, patches: list, case: Path) -> dict:
         a = np.asarray(z["axis"], float)
         a /= np.linalg.norm(a)
         d = g["C"] - np.asarray(z.get("center", [0, 0, 0]), float)
-        ax = d @ a
+        ax = np.sum(d * a, axis=-1)
         rad = np.linalg.norm(d - np.outer(ax, a), axis=1)
         s0, s1 = z.get("span", [-np.inf, np.inf])
         cells = np.nonzero((rad <= float(z["radius"])) & (ax >= s0) & (ax <= s1))[0]

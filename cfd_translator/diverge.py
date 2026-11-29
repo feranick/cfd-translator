@@ -142,10 +142,10 @@ def _rank(case: Path, d: Path, k: int, tname: str, dt: float | None, fr: dict | 
         a, o = fr["a"], fr["o"]
         e1, e2 = _basis(a)
         dd = C - o
-        s = dd @ a
+        s = np.sum(dd * a, axis=-1)
         rad = dd - np.outer(s, a)
         r = np.linalg.norm(rad, axis=1)
-        th = np.degrees(np.arctan2(rad @ e2, rad @ e1)) % 360
+        th = np.degrees(np.arctan2(np.sum(rad * e2, axis=-1), np.sum(rad * e1, axis=-1))) % 360
         if fr.get("radius_mm") is not None:
             s0, s1 = fr.get("span_mm") or [-np.inf, np.inf]
             inz = (r <= float(fr["radius_mm"])) & (s >= s0) & (s <= s1)

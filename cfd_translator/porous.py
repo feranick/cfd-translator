@@ -34,12 +34,7 @@ import numpy as np
 SCALE = 1e-3
 
 
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
-def _vec(v, n=3) -> bool:
-    return isinstance(v, (list, tuple)) and len(v) == n and all(_num(x) for x in v)
+from .io_util import is_num as _num, is_vec as _vec
 
 
 def validate(st: dict, errs: list) -> None:
@@ -104,7 +99,7 @@ def validate(st: dict, errs: list) -> None:
                 errs.append(f"{w}.axes: [[e1], [e2]] (e3 = e1 x e2)")
             else:
                 e1, e2 = np.asarray(a[0], float), np.asarray(a[1], float)
-                if np.linalg.norm(e1) == 0 or np.linalg.norm(e2) == 0 or abs(e1 @ e2) > 1e-6 * np.linalg.norm(e1) * np.linalg.norm(e2):
+                if np.linalg.norm(e1) == 0 or np.linalg.norm(e2) == 0 or abs(float(np.sum(e1 * e2))) > 1e-6 * np.linalg.norm(e1) * np.linalg.norm(e2):
                     errs.append(f"{w}.axes: e1 and e2 non-zero and perpendicular")
         elif "monolith" in z:
             errs.append(f"{w}.axes: a monolith needs axes [[e1 = channel direction], [e2]]")
@@ -150,7 +145,7 @@ def _cells(region: dict, C: np.ndarray) -> np.ndarray:
     a = np.asarray(c["axis"], float)
     a /= np.linalg.norm(a)
     d = C - np.asarray(c["center"], float)
-    ax = d @ a
+    ax = np.sum(d * a, axis=-1)
     rad = np.linalg.norm(d - np.outer(ax, a), axis=1)
     s0, s1 = c.get("span", [-np.inf, np.inf])
     return np.nonzero((rad <= float(c["radius"])) & (ax >= s0) & (ax <= s1))[0]
@@ -222,10 +217,10 @@ def momentum_source(plan: dict, mesh, U: np.ndarray) -> np.ndarray | None:
         al, be = _alpha_beta(zp, nu)
         E = np.asarray(zp["axes"], float)                      # rows e1, e2, e3
         u = np.asarray(U, float)[cells]
-        ul = u @ E.T                                           # components along the axes
+        ul = np.einsum("ij,kj->ik", u, E)                      # components along the axes
         mag = np.linalg.norm(u, axis=1)[:, None]
         fl = -(al + be * mag) * ul
-        F[cells] = rho * (fl @ E) * V[cells][:, None]
+        F[cells] = rho * np.einsum("ij,jk->ik", fl, E) * V[cells][:, None]
     return F
 
 
@@ -306,7 +301,7 @@ def results(study: dict, mesh, plan: dict, fields: dict, out: dict, warns: list)
                 nR = float(np.linalg.norm(R))
                 if nR > 0:
                     e = R / nR
-                    A_front = float(np.abs(Sz[qin > 0] @ e).sum())
+                    A_front = float(np.abs(np.sum(Sz[qin > 0] * e, axis=-1)).sum())
                     rec["frontal_area_m2"] = _r(A_front)
                     if A_front > 0:
                         rec["pressure_drop_from_force_Pa"] = _r(nR / A_front)
@@ -343,7 +338,7 @@ def results(study: dict, mesh, plan: dict, fields: dict, out: dict, warns: list)
                     warns.append(
                         f"porous zone {name!r}: the pressure drop measured beside it ({p_in - p_out:.4g} Pa) and the "
                         f"one its force implies over its frontal area ({dpf:.4g} Pa) differ; its faces' balance gives "
-                        f"{float(Rcv @ (R / nR)):.4g} N against the force's {nR:.4g} N. The force is what the solver "
+                        f"{float(np.sum(Rcv * (R / nR))):.4g} N against the force's {nR:.4g} N. The force is what the solver "
                         "applied (it is in forces.part); trust pressure_drop_Pa only when they agree (refine across "
                         "the zone; transient: mean fields lack the Reynolds stresses)")
         # cells on the zone's faces: OpenFOAM's collocated grid makes their velocity dip, so the resistance and the

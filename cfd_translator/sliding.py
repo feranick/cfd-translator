@@ -83,7 +83,7 @@ def ring_ratio(Cf, Lin, Lout, a, o, h: float) -> dict:
     other-side cell over a revolution. S50 (2026.11.04): 0.25 mm boxes at the vane tips at fixed angles in 1.25 mm
     cells looked fine facing each other at t = 0."""
     d = Cf - o
-    sx = d @ a
+    sx = np.sum(d * a, axis=-1)
     rr = np.linalg.norm(d - np.outer(sx, a), axis=1)
     h = max(h, 1e-9)
     key = np.floor(sx / h).astype(np.int64) * 1_000_003 + np.floor(rr / h).astype(np.int64)
@@ -111,7 +111,7 @@ def _rotate(P, a, o, deg: float):
     """Points P turned deg degrees about the axis a through o (Rodrigues)."""
     t = np.radians(deg)
     d = P - o
-    return o + d * np.cos(t) + np.cross(a, d) * np.sin(t) + np.outer(d @ a, a) * (1 - np.cos(t))
+    return o + d * np.cos(t) + np.cross(a, d) * np.sin(t) + np.outer(np.sum(d * a, axis=-1), a) * (1 - np.cos(t))
 
 
 def projected_fraction(Cf, Sf, cin, cout, V, a, o, step_deg: float, top: int = 4) -> dict:
@@ -128,7 +128,7 @@ def projected_fraction(Cf, Sf, cin, cout, V, a, o, step_deg: float, top: int = 4
     n = Sf / np.maximum(A, 1e-300)[:, None]
     w = np.sqrt(A)                                          # a face's width
     d = Cf - o
-    rr = np.linalg.norm(d - np.outer(d @ a, a), axis=1)
+    rr = np.linalg.norm(d - np.outer(np.sum(d * a, axis=-1), a), axis=1)
     pitch = float(np.degrees(np.median(w / np.maximum(rr, 1e-9))))
     step = max(float(step_deg), 1e-3)
     angles = sorted({round(step, 6), *[round(float(x), 6) for x in np.linspace(0, max(step, 1.5 * pitch), 7)[1:]]})
@@ -173,7 +173,7 @@ def off_surface(Cf, Sf, h, a, o, R: float, s0: float, s1: float, top: int = 6) -
     Faces belong to the nearest part: the rim, or an end face."""
     n = Sf / np.maximum(np.linalg.norm(Sf, axis=1), 1e-300)[:, None]
     d = Cf - o
-    sx = d @ a
+    sx = np.sum(d * a, axis=-1)
     radial = d - np.outer(sx, a)
     rr = np.linalg.norm(radial, axis=1)
     er = radial / np.maximum(rr, 1e-300)[:, None]
@@ -225,7 +225,7 @@ def _contains(r: dict, P: np.ndarray) -> np.ndarray:
         ca = np.asarray(c["axis"], float)
         ca = ca / np.linalg.norm(ca)
         dd = P - np.asarray(c.get("center", [0, 0, 0]), float)
-        ax = dd @ ca
+        ax = np.sum(dd * ca, axis=-1)
         rad = np.linalg.norm(dd - np.outer(ax, ca), axis=1)
         s0, s1 = c.get("span", [-np.inf, np.inf])
         return ((rad <= float(c["radius"])) & (rad >= float(c.get("inner_radius", 0) or 0)) &
@@ -282,7 +282,7 @@ def refine_coverage(zone: dict, refine: list | None, ratio: float = COVER_RATIO)
         return None
     finest = float(fin[np.isfinite(fin)].min())
     lim = ratio * finest * (1 + 1e-9)
-    ax0 = float(o @ a)
+    ax0 = float(np.sum(o * a))
 
     def coarsest(v):
         return None if not np.isfinite(v).all() else float(v.max())
@@ -396,20 +396,20 @@ def not_round_regions(refine: list, Cf, a, o) -> list:
             ca = ca / np.linalg.norm(ca)
             cc = np.asarray(c.get("center", [0, 0, 0]), float)
             dd = Cf - cc
-            ax = dd @ ca
+            ax = np.sum(dd * ca, axis=-1)
             rad = np.linalg.norm(dd - np.outer(ax, ca), axis=1)
             s0, s1 = c.get("span", [-1e9, 1e9])
             inside = (rad <= float(c["radius"]) + m) & (rad >= float(c.get("inner_radius", 0) or 0) - m) & \
                 (ax >= s0 - m) & (ax <= s1 + m)
             off = cc - o
-            round_ = bool(abs(ca @ a) > 1 - 1e-6 and
-                          np.linalg.norm(off - (off @ a) * a) < 1e-3 * max(float(c["radius"]), 1.0))
+            round_ = bool(abs(float(np.sum(ca * a))) > 1 - 1e-6 and
+                          np.linalg.norm(off - float(np.sum(off * a)) * a) < 1e-3 * max(float(c["radius"]), 1.0))
             shape = "cylinder"
         elif "at" in r:
             cc = np.asarray(r["at"], float)
             inside = np.linalg.norm(Cf - cc, axis=1) <= float(r["r"]) + m
             off = cc - o
-            round_ = bool(np.linalg.norm(off - (off @ a) * a) < 1e-3 * max(float(r["r"]), 1.0))
+            round_ = bool(np.linalg.norm(off - float(np.sum(off * a)) * a) < 1e-3 * max(float(r["r"]), 1.0))
             shape = "sphere"
         else:
             continue
@@ -441,8 +441,8 @@ def end_faces(Cf, Sf, a, o, span, h, tol_mm: float = 1e-3) -> list:
     if not span:
         return []
     n = Sf / np.maximum(np.linalg.norm(Sf, axis=1), 1e-300)[:, None]
-    sx = (Cf - o) @ a
-    axial = np.abs(n @ a) > 0.9
+    sx = np.sum((Cf - o) * a, axis=-1)
+    axial = np.abs(np.sum(n * a, axis=-1)) > 0.9
     out = []
     for s_ in span:
         s_ = float(s_)
@@ -478,7 +478,7 @@ def _toward(mesh, g, cells_mask, a):
     fi = np.nonzero(sel_i)[0]
     fb = ni + np.nonzero(sel_b)[0]
     n = g["Sf"] / np.maximum(np.linalg.norm(g["Sf"], axis=1), 1e-300)[:, None]
-    na = n @ a
+    na = np.sum(n * a, axis=-1)
     cells = np.concatenate([own[fi], nei[fi], own[fb]])
     faces = np.concatenate([fi, fi, fb])
     score = np.concatenate([na[fi], -na[fi], na[fb]])           # the outward normal's component along a
@@ -510,7 +510,7 @@ def _axial(mesh, g, f, inz, a, o) -> dict | None:
     n = Sf / np.maximum(A, 1e-300)[:, None]
     zown = inz[mesh.owner[f]]
     n_out = np.where(zown[:, None], n, -n)                       # from the zone into the rest
-    ax = np.abs(n_out @ a) > 0.9
+    ax = np.abs(np.sum(n_out * a, axis=-1)) > 0.9
     if not ax.any():
         return None
     fa = f[ax]
@@ -518,7 +518,7 @@ def _axial(mesh, g, f, inz, a, o) -> dict | None:
     cout = np.where(zown[ax], mesh.neighbour[fa], mesh.owner[fa])
     V = np.abs(g["V"])
     h = np.minimum(V[cin], V[cout]) / np.maximum(A[ax], 1e-300)
-    return {"f": fa, "s": (Cf[ax] - o) @ a, "up": np.sign(n_out[ax] @ a), "cin": cin, "cout": cout, "h": h,
+    return {"f": fa, "s": np.sum((Cf[ax] - o) * a, axis=-1), "up": np.sign(np.sum(n_out[ax] * a, axis=-1)), "cin": cin, "cout": cout, "h": h,
             "Cf": Cf[ax]}
 
 
@@ -548,16 +548,16 @@ def _match(s, h, used) -> np.ndarray:
 
 def _place(c, a, o, e1, e2) -> dict:
     d = c - o
-    rad = d - (d @ a) * a
-    return {"r_mm": round(float(np.linalg.norm(rad)), 3), "s_mm": round(float(d @ a), 3),
-            "theta_deg": round(float(np.degrees(np.arctan2(rad @ e2, rad @ e1))) % 360, 1)}
+    rad = d - float(np.sum(d * a)) * a
+    return {"r_mm": round(float(np.linalg.norm(rad)), 3), "s_mm": round(float(np.sum(d * a)), 3),
+            "theta_deg": round(float(np.degrees(np.arctan2(np.sum(rad * e2), np.sum(rad * e1)))) % 360, 1)}
 
 
 def _basis(a):
     """Two unit vectors across the axis: x (or y) with its axial part removed, then a x e1; for the z axis x and y,
     so theta is atan2(y, x)."""
     t = np.array([1.0, 0.0, 0.0]) if abs(a[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    e1 = t - (t @ a) * a
+    e1 = t - float(np.sum(t * a)) * a
     e1 /= np.linalg.norm(e1)
     return e1, np.cross(a, e1)
 
@@ -714,11 +714,11 @@ def thin_wall_cells(mesh, g, f, inz, wall_faces, a, o, top: int = 8) -> dict:
             e1, e2 = _basis(a)
             for c in bad[np.argsort(h[bad])][:top]:
                 d = g["C"][c] - o
-                sx = float(d @ a)
+                sx = float(np.sum(d * a))
                 rad = d - sx * a
                 rec["places"].append({"h_mm": float(f"{h[c]:.3g}"), "at_mm": np.round(g["C"][c], 2).tolist(),
                                       "r_mm": round(float(np.linalg.norm(rad)), 2), "s_mm": round(sx, 2),
-                                      "theta_deg": round(float(np.degrees(np.arctan2(rad @ e2, rad @ e1))) % 360, 1)})
+                                      "theta_deg": round(float(np.degrees(np.arctan2(np.sum(rad * e2), np.sum(rad * e1)))) % 360, 1)})
         out[side_] = rec
     out["worst_fraction"] = float(f"{worst:.3g}")
     out["unreliable"] = bool(worst < THIN_UNRELIABLE)
@@ -818,7 +818,7 @@ def _check(mesh, g, zone, plan, patches, refine, cells, inz, a, o, notes) -> Non
         # the propeller ran at 0.8 and 2.3 cells a step and diverged at step 3 at 8.5, the S50's rate at 1 degree)
         side_f = sn < np.sin(np.radians(20.0))
         if side_f.any():
-            rr = np.linalg.norm((Cf - o) - np.outer((Cf - o) @ a, a), axis=1)[side_f]
+            rr = np.linalg.norm((Cf - o) - np.outer(np.sum((Cf - o) * a, axis=-1), a), axis=1)[side_f]
             h_t = float(np.median(np.sqrt(A[side_f])))
             arc = float(np.median(rr)) * np.radians(step_deg)
             cps = arc / h_t

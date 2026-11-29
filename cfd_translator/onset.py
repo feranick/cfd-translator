@@ -250,7 +250,7 @@ def derived_regions(study: dict, mesh, res: dict, want: dict) -> tuple[dict, dic
                 how[nm + suf] = f"zone {z['name']!r} has no rotating walls"
             continue
         d = Cf[fr] - o
-        s = d @ a
+        s = np.sum(d * a, axis=-1)
         rv = d - np.outer(s, a)
         r = np.linalg.norm(rv, axis=1)
         et = np.cross(a, rv) / np.maximum(r, 1e-12)[:, None]
@@ -264,10 +264,10 @@ def derived_regions(study: dict, mesh, res: dict, want: dict) -> tuple[dict, dic
         r_le, r_out = float(np.percentile(rb, 2)), float(np.percentile(rb, 98))
         radial = (r_out - r_le) > 0.2 * r_out
         # the inlet side along the axis: where the inlet patch lies relative to the blades
-        up = float(np.sign(((Cf[fin] - o) @ a).mean() - sb.mean())) if len(fin) else -1.0
+        up = float(np.sign(np.sum((Cf[fin] - o) * a, axis=-1).mean() - sb.mean())) if len(fin) else -1.0
         up = up or -1.0
         Cd = C - o
-        Cs = Cd @ a
+        Cs = np.sum(Cd * a, axis=-1)
         Cr = np.linalg.norm(Cd - np.outer(Cs, a), axis=1)
         if "vane_leading_edges" in want:
             if radial:

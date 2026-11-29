@@ -52,8 +52,11 @@ HELD_S = 0.1                                  # within a cell of one place this 
 
 
 # ---- validation ------------------------------------------------------------------------------------------------
+from .io_util import is_num
+
+
 def _num(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+    return is_num(x, finite=True)
 
 
 def _region_errors(r, where: str) -> list[str]:
@@ -470,17 +473,17 @@ def region_mask(r: dict, X_m: np.ndarray) -> np.ndarray:
         a = np.asarray(c.get("axis", [0, 0, 1]), float)
         a = a / np.linalg.norm(a)
         rel = X - np.asarray(c["center"], float)
-        s = rel @ a
+        s = np.sum(rel * a, axis=-1)
         rad = np.linalg.norm(rel - s[:, None] * a, axis=1)
         lo, hi = c.get("span", [-1e30, 1e30])
         m = (rad <= float(c["radius"])) & (rad >= float(c.get("inner_radius", 0.0))) & (s >= lo) & (s <= hi)
         if c.get("angles") is not None:              # a sector: angles [a0, a1] deg about the axis, counter-clockwise
             e1 = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
-            e1 = e1 - (e1 @ a) * a
+            e1 = e1 - float(np.sum(e1 * a)) * a
             e1 /= np.linalg.norm(e1)
             e2 = np.cross(a, e1)
             radv = rel - s[:, None] * a
-            th = np.degrees(np.arctan2(radv @ e2, radv @ e1))
+            th = np.degrees(np.arctan2(np.sum(radv * e2, axis=-1), np.sum(radv * e1, axis=-1)))
             a0, a1 = (float(v) for v in c["angles"])
             m &= ((th - a0) % 360.0) <= ((a1 - a0) % 360.0)
         return m
@@ -597,7 +600,7 @@ def track(field: Field, X0, d_m, nu: float, t_max: float, g=G_DEFAULT, c_a: floa
                     leave = changed & (zid[a] == i) & (zid_new != i)
                     if leave.any():
                         rel = Xa[leave] - z["origin"]
-                        s = rel @ z["axis"]
+                        s = np.sum(rel * z["axis"], axis=-1)
                         rad = np.linalg.norm(rel - s[:, None] * z["axis"], axis=1)
                         R, lo, hi = zone_r[i]
                         hit = (rad >= 0.9 * R) & (s >= lo) & (s <= hi)
@@ -860,7 +863,7 @@ def run(name: str, study: dict, folder: Path, run_foam=None) -> dict:
         s = rot.get(z["name"]) or {}
         cells = field.C[data["zone_of"] == data["mrf"].index(z)]
         rel = cells - z["origin"]
-        sax = rel @ z["axis"]
+        sax = np.sum(rel * z["axis"], axis=-1)
         rad = np.linalg.norm(rel - sax[:, None] * z["axis"], axis=1)
         R = float(s["radius"]) * SCALE if s.get("radius") else float(rad.max()) if len(rad) else 0.0
         zone_r.append((R, float(sax.min()) if len(sax) else 0.0, float(sax.max()) if len(sax) else 0.0))
@@ -1024,13 +1027,13 @@ def _cyl(data: dict, X):
     z = data["mrf"][0] if data["mrf"] else {"origin": np.zeros(3), "axis": np.array([0, 0, 1.0])}
     ax_ = z["axis"]
     e1 = np.array([1.0, 0, 0]) if abs(ax_[0]) < 0.9 else np.array([0, 1.0, 0])
-    e1 = e1 - (e1 @ ax_) * ax_
+    e1 = e1 - float(np.sum(e1 * ax_)) * ax_
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(ax_, e1)
     rel = (np.atleast_2d(X) - z["origin"]) / SCALE
-    s = rel @ ax_
+    s = np.sum(rel * ax_, axis=-1)
     rr = rel - s[:, None] * ax_
-    return np.linalg.norm(rr, axis=1), s, np.degrees(np.arctan2(rr @ e2, rr @ e1))
+    return np.linalg.norm(rr, axis=1), s, np.degrees(np.arctan2(np.sum(rr * e2, axis=-1), np.sum(rr * e1, axis=-1)))
 
 
 def entry_class(X_m: np.ndarray, regions: list, data: dict, zone_r) -> np.ndarray:
@@ -1045,7 +1048,7 @@ def entry_class(X_m: np.ndarray, regions: list, data: dict, zone_r) -> np.ndarra
     z = data["mrf"][0]
     R, lo, hi = zone_r[0]
     rel = X_m - z["origin"]
-    s = rel @ z["axis"]
+    s = np.sum(rel * z["axis"], axis=-1)
     rad = np.linalg.norm(rel - s[:, None] * z["axis"], axis=1)
     tol = 0.03 * max(hi - lo, 1e-12)
     rest = out == ""
@@ -1206,7 +1209,7 @@ def face_points(f: dict, n: int, rng):
     ax = np.asarray(f.get("axis", [0, 0, 1]), float)
     ax = ax / np.linalg.norm(ax)
     e1 = np.array([1.0, 0, 0]) if abs(ax[0]) < 0.9 else np.array([0, 1.0, 0])
-    e1 = e1 - (e1 @ ax) * ax
+    e1 = e1 - float(np.sum(e1 * ax)) * ax
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(ax, e1)
     a0, a1 = (float(v) for v in f.get("angles") or [0.0, 360.0])
@@ -1308,14 +1311,14 @@ def slices(field: Field, data: dict, spec: list, rho: float, folder: Path) -> di
     ax_ = z0["axis"]
     r, a, th = _cyl(data, field.C)
     hmm = field.h / SCALE
-    uax = field.U @ ax_
+    uax = np.sum(field.U * ax_, axis=-1)
     out = {}
     for sl in spec:
         r_max = float(sl.get("r_max", 30.0))
         if _num(sl.get("z")):
-            a0 = float(sl["z"]) - float(z0["origin"] @ ax_) / SCALE
+            a0 = float(sl["z"]) - float(np.sum(z0["origin"] * ax_)) / SCALE
             m = (np.abs(a - a0) <= 0.6 * hmm) & (r <= r_max)
-            X2 = np.column_stack([field.C[m] @ np.array([1.0, 0, 0]), field.C[m] @ np.array([0, 1.0, 0])]) / SCALE
+            X2 = np.column_stack([field.C[m, 0], field.C[m, 1]]) / SCALE
             labels = ("x (mm)", "y (mm)")
         else:
             th0 = float(sl["meridional_deg"])
@@ -1323,9 +1326,9 @@ def slices(field: Field, data: dict, spec: list, rho: float, folder: Path) -> di
             zr = sl.get("z_range")
             m = (np.abs(r * np.sin(dth)) <= 0.6 * hmm) & (np.cos(dth) > 0) & (r <= r_max)
             if zr:
-                zz = field.C @ ax_ / SCALE
+                zz = np.sum(field.C * ax_, axis=-1) / SCALE
                 m &= (zz >= float(zr[0])) & (zz <= float(zr[1]))
-            X2 = np.column_stack([r[m], field.C[m] @ ax_ / SCALE])
+            X2 = np.column_stack([r[m], np.sum(field.C[m] * ax_, axis=-1) / SCALE])
             labels = ("r (mm)", "z (mm)")
         if m.sum() < 10:
             out[sl["name"]] = {"cells": int(m.sum()), "note": "too few cells on this plane"}
@@ -1401,7 +1404,7 @@ def path_speeds(field: Field, spec: dict, study: dict, b: dict, nu: float, warns
     if not len(P):
         return {"points": 0, "note": "no path points inside the region"}
     U = field.at(P)[0]
-    w = U @ dirn
+    w = np.sum(U * dirn, axis=-1)
     q = np.percentile(w, [10, 50, 90])
     rho_l = 998.2
     gmag = float(np.linalg.norm(g))
@@ -1461,7 +1464,7 @@ def draw(paths_all: dict, field: Field, data: dict, target, folder: Path) -> dic
     ax_ = z["axis"]
     # plan view in the frame's own x and y when the axis is z (the S50: y up), else any two perpendiculars
     e1 = np.array([1.0, 0, 0]) if abs(ax_[0]) < 0.9 else np.array([0, 1.0, 0])
-    e1 = e1 - (e1 @ ax_) * ax_
+    e1 = e1 - float(np.sum(e1 * ax_)) * ax_
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(ax_, e1)
     out = {}
@@ -1469,8 +1472,8 @@ def draw(paths_all: dict, field: Field, data: dict, target, folder: Path) -> dic
 
     def proj(P):
         rel = (P - z["origin"]) / SCALE
-        s = rel @ ax_
-        return rel @ e1, rel @ e2, np.linalg.norm(rel - s[:, None] * ax_, axis=1), s
+        s = np.sum(rel * ax_, axis=-1)
+        return np.sum(rel * e1, axis=-1), np.sum(rel * e2, axis=-1), np.linalg.norm(rel - s[:, None] * ax_, axis=1), s
     bx, by, br, bs = proj(sub)
     for (rn, d), (ps, fate, reached) in paths_all.items():
         fig, axs = plt.subplots(1, 2, figsize=(11, 5))

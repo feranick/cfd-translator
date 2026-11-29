@@ -50,7 +50,7 @@ def fit_cylinder(pts: np.ndarray, normals: np.ndarray, rtol: float = 2e-3):
     """(radius, axis, point on axis) if the points lie on a cylinder, else None."""
     if len(pts) < 6:
         return None
-    w, v = np.linalg.eigh(normals.T @ normals)
+    w, v = np.linalg.eigh(np.einsum("ij,ik->jk", normals, normals))
     # facet normals of a coarse, short cylinder tilt a lot (a triangle spans a chord and a vertex on the
     # other rim), so this only proposes the axis; the point fit below decides
     if w[0] > 0.25 * w[1]:
@@ -59,7 +59,7 @@ def fit_cylinder(pts: np.ndarray, normals: np.ndarray, rtol: float = 2e-3):
     e1 = np.cross(axis, [1.0, 0, 0] if abs(axis[0]) < 0.9 else [0, 1.0, 0])
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(axis, e1)
-    u, s = pts @ e1, pts @ e2
+    u, s = np.sum(pts * e1, axis=-1), np.sum(pts * e2, axis=-1)
     A = np.column_stack([2 * u, 2 * s, np.ones_like(u)])
     sol, *_ = np.linalg.lstsq(A, u * u + s * s, rcond=None)
     r0 = float(np.sqrt(max(sol[2] + sol[0] ** 2 + sol[1] ** 2, 0)))
@@ -72,7 +72,7 @@ def fit_cylinder(pts: np.ndarray, normals: np.ndarray, rtol: float = 2e-3):
         a = a / np.linalg.norm(a)
         c = x[2] * e1 + x[3] * e2
         d = pts - c
-        return np.linalg.norm(d - np.outer(d @ a, a), axis=1) - x[4]
+        return np.linalg.norm(d - np.outer(np.sum(d * a, axis=-1), a), axis=1) - x[4]
     fit = least_squares(resid, [0.0, 0.0, sol[0], sol[1], r0], x_scale="jac")
     r = abs(float(fit.x[4]))
     a = axis + fit.x[0] * e1 + fit.x[1] * e2
@@ -115,7 +115,7 @@ class Group:
     @property
     def planar(self) -> bool:
         n = self.normal
-        return bool(np.all(n @ n[0] > 1 - 1e-6))
+        return bool(np.all(np.sum(n * n[0], axis=-1) > 1 - 1e-6))
 
     def describe(self) -> dict:
         d = {"tag": int(self.tag), "on": self.on, "kind": "plane" if self.planar else self.kind,
@@ -180,13 +180,13 @@ class Groups:
                 if fit is not None:
                     r, axis, c = fit
                     d = g.Cf - c
-                    radial = d - np.outer(d @ axis, axis)
+                    radial = d - np.outer(np.sum(d * axis, axis=-1), axis)
                     radial /= np.maximum(np.linalg.norm(radial, axis=1), 1e-300)[:, None]
                     g.kind, g.radius = "cylinder", r
                     g.concave = bool(np.sum(g.area * np.einsum("ij,ij->i", radial, g.normal)) < 0)
                     e1 = np.cross(axis, [1.0, 0, 0] if abs(axis[0]) < 0.9 else [0, 1.0, 0])
                     e1 /= np.linalg.norm(e1)
-                    ang = np.sort(np.degrees(np.arctan2(radial @ np.cross(axis, e1), radial @ e1)) % 360)
+                    ang = np.sort(np.degrees(np.arctan2(np.sum(radial * np.cross(axis, e1), axis=-1), np.sum(radial * e1, axis=-1))) % 360)
                     gaps = np.diff(np.concatenate([ang, [ang[0] + 360]]))
                     g.arc = 360.0 if gaps.max() < 30 else float(360 - gaps.max())
             self.groups[t] = g
@@ -268,13 +268,13 @@ class Groups:
             return [g.tag for g in cands]
         d = np.array([float(sel.get(k, 0.0)) for k in ("nx", "ny", "nz")])
         d /= np.linalg.norm(d)
-        cands = [g for g in groups if g.planar and g.normal[0] @ d > 0.999]
+        cands = [g for g in groups if g.planar and float(np.sum(g.normal[0] * d)) > 0.999]
         if not cands:
             raise MeshError(f"no planar face with outward normal {np.round(d, 4).tolist()}")
         if "at" in sel:
             g = min(cands, key=lambda g: (round(g.distance(sel["at"]), 6), -round(g.total_area, 6)))
         else:
-            g = max(cands, key=lambda g: (round(g.total_area, 6), float(g.center @ d)))
+            g = max(cands, key=lambda g: (round(g.total_area, 6), float(np.sum(g.center * d))))
         return [g.tag]
 
 
@@ -290,7 +290,7 @@ def region_mask(sel: dict, X: np.ndarray) -> np.ndarray:
     a /= np.linalg.norm(a)
     ctr = np.asarray(c.get("center", [0, 0, 0]), float)
     d = X - ctr
-    s = d @ a
+    s = np.sum(d * a, axis=-1)
     r = np.linalg.norm(d - np.outer(s, a), axis=1)
     m = (r <= float(c["r"])) & (r >= float(c.get("r_in", 0.0)))
     if "span" in c:

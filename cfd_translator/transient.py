@@ -173,7 +173,7 @@ def _region_mask(reg: dict, C: np.ndarray) -> np.ndarray:
     a = np.asarray(c["axis"], float)
     a = a / np.linalg.norm(a)
     d = C - np.asarray(c.get("center", [0, 0, 0]), float)
-    s = d @ a
+    s = np.sum(d * a, axis=-1)
     r = np.linalg.norm(d - np.outer(s, a), axis=1)
     m = (r <= float(c["radius"])) & (r >= float(c.get("inner_radius", 0.0)))
     if "span" in c:

@@ -224,11 +224,11 @@ def read(case: Path, axis, center, top: int = 3, steps: int | None = None) -> di
 
     def place(x, y, z):
         d = np.array([x, y, z]) * 1e3 - o
-        s_ = float(d @ a)
+        s_ = float(np.sum(d * a))
         rad = d - s_ * a
         return {"at_mm": [round(x * 1e3, 2), round(y * 1e3, 2), round(z * 1e3, 2)],
                 "r_mm": round(float(np.linalg.norm(rad)), 3), "s_mm": round(s_, 3),
-                "theta_deg": round(float(np.degrees(np.arctan2(rad @ e2, rad @ e1))) % 360, 1)}
+                "theta_deg": round(float(np.degrees(np.arctan2(np.sum(rad * e2), np.sum(rad * e1)))) % 360, 1)}
     rows = defaultdict(lambda: {"pvf": [], "Co": []})
     cells = defaultdict(dict)
     for f in files:
@@ -246,13 +246,13 @@ def read(case: Path, axis, center, top: int = 3, steps: int | None = None) -> di
     def cyl(v, x, y, z):
         """(radial, along the rotation (+axis, right-handed), axial) components of v at (x, y, z) metres."""
         d = np.array([x, y, z]) * 1e3 - o
-        rad = d - (d @ a) * a
+        rad = d - float(np.sum(d * a)) * a
         r = np.linalg.norm(rad)
         if r <= 0:
-            return [0.0, 0.0, round(float(v @ a), 3)]
+            return [0.0, 0.0, round(float(np.sum(v * a)), 3)]
         er = rad / r
         et = np.cross(a, er)
-        return [round(float(v @ er), 3), round(float(v @ et), 3), round(float(v @ a), 3)]
+        return [round(float(np.sum(v * er)), 3), round(float(np.sum(v * et)), 3), round(float(np.sum(v * a)), 3)]
     out = []
     for i, t in enumerate(sorted(rows)[:steps]):
         rec = {"step": i + 1, "time": t}

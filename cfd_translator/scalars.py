@@ -32,8 +32,7 @@ NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,30}$")
 SCT = 0.7
 
 
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+from .io_util import is_num as _num
 
 
 def validate(st: dict, bc_kinds: dict, errs: list) -> None:
