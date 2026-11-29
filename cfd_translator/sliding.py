@@ -471,7 +471,7 @@ END_GAP_SEARCH = 4       # cells walked from the end face (more: reported as END
 def _toward(mesh, g, cells_mask, a):
     """For each cell in cells_mask: its face whose outward normal points most along +a and most along -a, as
     (face, the cell beyond it or -1) arrays indexed by cell (-1 where not computed)."""
-    ni, nf = mesh.ninternal, len(mesh.owner)
+    ni = mesh.ninternal
     own, nei = mesh.owner, mesh.neighbour
     sel_b = cells_mask[own[ni:]]
     sel_i = cells_mask[own[:ni]] | cells_mask[nei]

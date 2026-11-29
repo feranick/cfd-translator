@@ -610,14 +610,14 @@ def average_results(case: Path, plan: dict, res: dict) -> tuple[dict | None, lis
                     d = side(ins, 1) - side(outs, 1)
                     s = cal(common, d, ref)
                     if s is not None:
-                        tp, method = s * d, "flow-weighted total pressure"
+                        tp = s * d
                 if tp is None and all(cols[n][1] is not None for n in cols) and ref is not None:
                     # static pressure history plus the final iteration's dynamic-pressure difference
                     d = side(ins, 0) - side(outs, 0)
                     sp = res.get("pressure_drop")
                     s = cal(common, d, sp) if sp is not None else None
                     if s is not None:
-                        tp, method = s * d + (ref - sp), "static pressure + final dynamic-pressure difference"
+                        tp = s * d + (ref - sp)
                 if tp is None:
                     warns.append("averaging: the monitored inlet/outlet pressures do not match the fields at the last "
                                  "iteration; their history is not used")

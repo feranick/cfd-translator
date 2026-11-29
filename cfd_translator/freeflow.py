@@ -94,7 +94,7 @@ def errors(study: dict) -> list[str]:
                 errs.append(f"solve.transient.average_from ({avf:g} s) lies before the flow is freed ({hold:g} s): the "
                             "averages must belong to the free phase; set average_from to "
                             f"{hold + (MIN_FREE * per if per else 0):.6g} s or later (the flow settles over about "
-                            f"{MIN_FREE} revolutions after the switch)" + (f", and end_time a few revolutions after "
+                            f"{MIN_FREE} revolutions after the switch)" + (", and end_time a few revolutions after "
                                                                            "that" if per else ""))
     return errs
 

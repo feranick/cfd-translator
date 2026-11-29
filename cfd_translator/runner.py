@@ -1024,7 +1024,7 @@ def _continue_transient(study: dict, folder: Path):
     the averages go on, or start again from average_from when that is later than the old run's."""
     import pickle
 
-    from .transient import continue_problems, copy_case, restart_averages, settings, source_folder, write_transient
+    from .transient import continue_problems, copy_case, restart_averages, settings, source_folder
     bad = continue_problems(study)
     if bad:
         raise ValueError(bad[0])

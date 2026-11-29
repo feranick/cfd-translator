@@ -144,7 +144,6 @@ def zone_holes(study: dict, mesh, g, plan: dict, top: int = 8) -> dict:
         rec = {"cells": int(len(hole)), "volume_mm3": _r(float(np.abs(g["V"][hole]).sum())),
                "zone_cells": int(inz.sum())}
         if len(hole):
-            ni = mesh.ninternal
             wallcell = np.zeros(mesh.ncells, bool)
             for wn in plan["zones"][zn].get("rotating_walls", []):
                 P = next((q for q in mesh.patches if q["name"] == wn), None)

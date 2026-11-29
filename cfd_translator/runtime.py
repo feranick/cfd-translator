@@ -24,8 +24,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import llmt_runtime as _llmt_runtime
 from llmt_runtime import Hooks, Runtime
-from llmt_runtime import __version__ as RUNTIME_VERSION  # noqa: F401
+
+RUNTIME_VERSION = _llmt_runtime.__version__
 
 from . import __version__
 

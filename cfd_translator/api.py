@@ -539,7 +539,8 @@ def _progress_of(d: Path, study: dict) -> dict:
             "note": "eta is an upper bound: the run stops earlier when it converges"}
 
 
-from llmt_runtime.requests import REQUEST_NAME  # noqa: E402,F401 (run_<id>: the router names requests)
+from llmt_runtime import requests as _llmt_requests  # noqa: E402 (run_<id>: the router names requests)
+REQUEST_NAME = _llmt_requests.REQUEST_NAME
 
 
 def start(studies: dict, solver: str | None = None, request_name: str | None = None) -> Path:

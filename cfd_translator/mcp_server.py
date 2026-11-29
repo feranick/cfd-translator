@@ -31,8 +31,11 @@ Run:  cfdt-mcp                       (stdio)
 import argparse
 
 from llmt_runtime import workers as _W
+from llmt_runtime import server as _llmt_server
 from llmt_runtime.server import Server
-from llmt_runtime.server import STALE_MARK, stale_reason  # noqa: F401 (cfdt's names: tests and other callers)
+
+STALE_MARK = _llmt_server.STALE_MARK
+stale_reason = _llmt_server.stale_reason
 
 from . import api, workers
 from .runtime import RT

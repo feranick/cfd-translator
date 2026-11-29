@@ -392,7 +392,7 @@ def surface_health(pts: np.ndarray, surf: list, limit: int = 5) -> dict:
     key = e[:, 0].astype(np.int64) * (int(e.max()) + 1) + e[:, 1]
     uk, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
     c = cnt[inv]
-    op, nm = c == 1, c > 2
+    op = c == 1
     out = {"open_edges": int((cnt == 1).sum()), "nonmanifold_edges": int((cnt > 2).sum()), "at": [], "faces": []}
     if op.any():
         out["open_length_mm"] = round(float(np.linalg.norm(pts[e[op, 0]] - pts[e[op, 1]], axis=1).sum()), 4)
@@ -908,7 +908,6 @@ def inward_cells(mesh) -> dict | None:
     ids = np.asarray(q.get("inward_face_ids") or [], np.int64)
     if not len(ids) or q.get("inward_boundary_faces", 0) > ORIENT_MAX_FACES:
         return None
-    ni = mesh.ninternal
     walls = [p for p in mesh.info.get("foam_patches") or [] if p.get("type") == "wall"]
     count = {}
     for p in walls:

@@ -551,7 +551,6 @@ def track(field: Field, X0, d_m, nu: float, t_max: float, g=G_DEFAULT, c_a: floa
     t_first = np.full(nb, np.nan)
     t_in = np.zeros(nb)
     exited = np.zeros(nb, bool)
-    rejects = np.zeros(nb, np.int32)
     touched = np.zeros(nb, bool)
     anchor, anchor_h, anchor_t = X.copy(), h.copy(), np.zeros(nb)
     wall_seen = np.zeros(nb, bool)
