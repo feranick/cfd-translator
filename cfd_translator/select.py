@@ -1,5 +1,4 @@
 """select.py — boundary faces grouped by CAD face, and the face selectors (same as fea-translator).
-Version: 2026.11.06.1
 
 A group is every boundary face of the mesh with one tag (one CAD face, or one side of the domain box).
 Selectors:  {"nx", "ny", "nz" (+ "at")}  planar face by outward normal

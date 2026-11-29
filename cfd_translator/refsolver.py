@@ -1,5 +1,4 @@
 """refsolver.py — an independent 2D steady Navier-Stokes solver that runs the written OpenFOAM case.
-Version: 2026.10.18.1
 
     solve_case(case_dir) -> fields (same layout as the OpenFOAM reader's)
 

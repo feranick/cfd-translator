@@ -1,5 +1,4 @@
 """case.py — an OpenFOAM case (incompressibleFluid, steady SIMPLE) from a study and its mesh.
-Version: 2026.11.26.5
 
     write_case(study, mesh, patches, case_dir) -> plan
 

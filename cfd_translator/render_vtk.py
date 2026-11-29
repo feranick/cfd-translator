@@ -1,7 +1,6 @@
 """render_vtk.py — 3D pictures with VTK (through PyVista), offscreen: lit wall surfaces (an image's
 "quality": "high") and isosurfaces ("iso": Q-criterion, |U| or total-pressure coefficient) of a solved study.
 Matplotlib (render.py) stays the default for slices and surfaces, and the fallback when VTK cannot draw.
-Version: 2026.11.06.1
 
     render(state_dir, specs, out_dir, name) -> ({name: {path, what, ...}}, warnings)    (in the caller's process)
     probe() -> {ok, window, prefix, why}: can this machine draw offscreen (cached per process)

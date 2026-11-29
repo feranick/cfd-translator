@@ -1,5 +1,4 @@
 """executor.py — where studies run: the local worker pool, or one SLURM job per study.
-Version: 2026.11.18.6
 
 From 2026.11.09.4 the SLURM layer is llmt-runtime's (llmt_runtime.slurm and llmt_runtime.jobs, configured by
 runtime.RT): the settings, the machine (the cluster's nodes from `scontrol -o show node`, this node, pinning), the node's

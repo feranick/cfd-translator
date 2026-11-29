@@ -1,6 +1,5 @@
 """Swirl in named regions: the mean tangential velocity and the angular momentum about a rotating zone's axis.
 
-Version: 2026.11.26.5
 
 The S50 zero-air gate (pump chat, 20 Nov 2026) compares the swirl of a two-fluid run at zero air with a single-phase
 run on the same mesh, in the eye, the pocket in front of the wear plate and the reservoir: a spurious swirl gain drives

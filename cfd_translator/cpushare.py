@@ -1,5 +1,4 @@
 """cpushare.py — is anything else running on this job's CPUs? (Linux /proc; a SLURM job's view)
-Version: 2026.11.12.10
 
 On spark1 an 18-rank job ran at 36 s per iteration next to another run on a 20-core node (2026.10.30); the same
 case took 0.5 s per step alone. SLURM should never give two jobs the same cores, but it does when its core

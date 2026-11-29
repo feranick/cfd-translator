@@ -1,6 +1,5 @@
 """esi.py — the ESI OpenFOAM (openfoam.com v2506) backend for sliding meshes: cyclicAMI instead of OpenFOAM 14's
 non-conformal coupling, for gap-dominated pumps where NCC needs far smaller steps (other/esi_v2506_backend.md).
-Version: 2026.11.23.1
 
 Selected explicitly with solve.backend 'esi' (never silently), only for a transient study with a sliding zone. The
 mesh, its checks and the steady MRF start are cfdt's OpenFOAM 14 path, unchanged (mesh once; the start runs on the

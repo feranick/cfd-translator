@@ -1,5 +1,4 @@
 """runtime.py — cfdt's llmt-runtime: the executor code the translators share, with cfdt's settings and hooks.
-Version: 2026.11.11.2
 
     RT                 llmt_runtime.Runtime for cfdt (CFDT_ settings, the `cfdt` CLI, MPI: --ntasks, CFDT_SLURM_NODES nodes)
     RUNTIME_VERSION    llmt-runtime's version (tool_status().executor.runtime)

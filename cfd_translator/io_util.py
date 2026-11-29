@@ -1,5 +1,4 @@
 """io_util.py — pure-stdlib leaf helpers: atomic JSON I/O and shared validation primitives.
-Version: 2026.11.29.1
 
 Zero internal imports so every module in cfd_translator can depend on it without cycles.
 """

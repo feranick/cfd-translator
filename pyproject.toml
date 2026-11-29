@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cfd-translator"
-version = "2026.11.29.2"
+dynamic = ["version"]      # from cfd_translator/__init__.py: the one place it is set
 description = "CFD studies (geometry, fluid, boundary conditions on faces) to OpenFOAM cases and checked results; MCP server"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,3 +28,6 @@ cfdt-mcp = "cfd_translator.mcp_server:main"
 
 [tool.setuptools]
 packages = ["cfd_translator"]
+
+[tool.setuptools.dynamic]
+version = { attr = "cfd_translator.__version__" }

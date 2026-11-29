@@ -1,5 +1,4 @@
 """porous.py — porous zones: packed beds, catalyst monoliths, filters and screens (Darcy-Forchheimer).
-Version: 2026.10.28.4
 
 A porous zone is the set of cells whose centres lie in a region (box, cylinder, sphere). The fluid there feels
 a resistance per unit volume  -(mu d + 1/2 rho |U| f) U  with d (1/m2) and f (1/m) given along the zone's axes

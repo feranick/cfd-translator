@@ -1,5 +1,4 @@
 """foamio.py — tolerant readers of OpenFOAM files and logs.
-Version: 2026.11.17.9
 
     read_foam(text) -> dict              any ASCII dictionary or field file (lists as NumPy arrays)
     read_list(text) -> np.ndarray        polyMesh lists (points, owner, neighbour)

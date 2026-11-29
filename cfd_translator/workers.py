@@ -1,5 +1,4 @@
 """workers.py — cfdt's worker processes end with the server that started them (from llmt-runtime).
-Version: 2026.11.09.2
 
     watch_parent(ppid)   initializer of the study pool and the aux pool (api._Pool, api._aux_pool): a daemon thread
                          ends the worker, and the OpenFOAM process groups it started (foam.kill_all), when its parent

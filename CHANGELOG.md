@@ -1,11 +1,12 @@
 # Changelog
 
-All notable changes to `cfd-translator` are documented in this file. Versions follow the date: `YYYY.MM.DD.N`, `N` counting the releases of that day.
+All notable changes to `cfd-translator` are documented in this file. Versions follow the date: `YYYY.MM.DD.N`, `N` counting the releases of that day. The version is set in one place, `cfd_translator/__init__.py` (`pyproject.toml` reads it dynamically; `cfdt status` prints it).
 
 ## Versions
 
 | version | changes |
 |---|---|
+| 2026.11.29.3 | Single version source of truth: switched `pyproject.toml` to `dynamic = ["version"]` reading `cfd_translator.__version__` via `[tool.setuptools.dynamic]`, removed stale per-file `Version:` docstring headers across all `cfd_translator/*.py` modules, and documented the single-source versioning in `README.md` and `CHANGELOG.md`. |
 | 2026.11.29.2 | Moved full version history from `README.md` into `CHANGELOG.md`, ordered all entries reverse-chronologically, updated `README.md` `## Files` for `io_util.py` and `CHANGELOG.md`, and documented `2026.11.29.1` and `2026.11.29.2`. |
 | 2026.11.29.1 | Modular refactoring and warning/lint cleanup with 100% backward compatibility: added pure-stdlib leaf `cfd_translator/io_util.py` (`read_json`, atomic `write_json`, `is_num`, `is_vec`) and wired `_num`/`_vec` across `format.py`, `bubbles.py`, `cavitation.py`, `porous.py`, `scalars.py`, `sections.py`, and `twophase.py`; decomposed `format.py:validate_study()` into 8 focused validators and `post.py:results()` into 5 focused evaluation helpers; replaced all `@` (`matmul`) calls across 17 modules and 3 test files with `np.sum`/`np.einsum` (417 Apple Accelerate `RuntimeWarning`s -> 0); added `filter="data"` to `tar.extractall` in `transfer.py` (4 Python 3.14 `DeprecationWarning`s -> 0); fixed macOS `/private/etc/passwd` symlink test in `tests/test_mcp_server.py` and fake-SLURM timing race in `tests/test_slurm.py`; cleared all 12 `pyflakes` warnings across 10 modules while preserving re-exported symbols (`RUNTIME_VERSION`, `REQUEST_NAME`, `STALE_MARK`, `stale_reason`). Verified with `pytest` (422 passed, 8 skipped, 0 warnings), `pyflakes` (0 issues), and `python -m cfd_translator.cli bench --solver ref` (3/3 passed). |
 | 2026.11.28.2 | `bubbles.face_flux: {faces, from, t_back_s, n}`: the liquid flow into and out of faces (discs or annuli across an axis, bands round it, optionally sectors; U.n sampled uniformly, solid points zero) and, for the inflow, the flow-weighted share that passed through each 'from' region within t_back_s (backward tracers): how much reservoir water reaches a rotating zone by each route (pump chat, 28 Nov 2026). |

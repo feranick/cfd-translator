@@ -1,6 +1,5 @@
 """transfer.py — a request run on a cluster cfdt's servers cannot reach (NERSC Perlmutter, MIT Engaging), brought
 back for study_status, window averages, render_images and comparisons (other/supercomputers/clusters.md).
-Version: 2026.11.13.8
 
     pack(request, state=False, out=None, studies=None, init=False)
                                            on the cluster: a .tgz of the request's results, without the case's fields

@@ -1,5 +1,4 @@
 """scalars.py — passive tracers (mixing) and the mean age of fluid (residence time).
-Version: 2026.10.19.1
 
 A tracer is a passive scalar carried by the converged flow: c = 1 in one stream and 0 in another shows how
 they mix. The mean age a is the mean time the fluid at a point has spent in the domain: div(phi a) -

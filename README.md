@@ -447,6 +447,6 @@ other/supercomputers/openfoam-v2506-hpc-recipes.md   building and running ESI Op
 
 ## Versions
 
-See [CHANGELOG.md](CHANGELOG.md) for the full version history and release notes.
+See [CHANGELOG.md](CHANGELOG.md) for the full version history and release notes. The version is set in one place, `cfd_translator/__init__.py` (`pyproject.toml` reads it dynamically; `cfdt status` prints it).
 
 Author: Nicola Ferralis <feranick@hotmail.com>

@@ -1,5 +1,4 @@
 """format.py — the study format: geometry, domain, fluid, model, boundary conditions, validation.
-Version: 2026.11.26.5
 
 A study file is {name: study}; a study is one steady incompressible flow:
 

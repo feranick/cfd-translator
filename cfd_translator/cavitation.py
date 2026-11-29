@@ -1,6 +1,5 @@
 """cavitation.py — cavitating liquid flow: OpenFOAM 14 incompressibleVoF with the VoFCavitation fvModel; or liquid
 with air entering at the inlet (inlet_gas_fraction): compressibleVoF, water + perfect-gas air, no vapour.
-Version: 2026.11.12.15
 
 A study with "cavitation": {...} solves liquid and its vapour as one mixture with a vapour fraction (VoF,
 alpha.water = liquid fraction), with mass transfer where the pressure falls below the vapour pressure

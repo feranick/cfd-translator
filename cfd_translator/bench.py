@@ -1,5 +1,4 @@
 """bench.py — benchmark studies with known answers (closed form or published reference data).
-Version: 2026.11.25.1
 
     run(solver, names, folder) -> {case: {passed, checks, ...}}
         With CFDT_EXECUTOR=slurm the cases run as SLURM jobs (one request) and run() waits for them and collects

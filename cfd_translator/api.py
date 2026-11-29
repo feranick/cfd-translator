@@ -1,5 +1,4 @@
 """api.py — what other programs and the MCP server call. JSON in, JSON out.
-Version: 2026.11.20.4
 
     study_format()                   the study format, for the caller to read
     validate(studies)                static checks, no meshing

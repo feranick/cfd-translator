@@ -1,5 +1,4 @@
 """cli.py — the `cfdt` command line. Every command prints JSON.
-Version: 2026.11.18.2
 
     cfdt status                          versions; OpenFOAM and Gmsh found or not
     cfdt format > study_format.json      the study format

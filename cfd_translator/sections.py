@@ -1,6 +1,5 @@
 """sections.py — flow through internal surfaces: a plane across a passage (holes, a gap, an opening), within discs or
 a box, from the case's face fluxes. Liquid and gas apart in cavitation and air runs.
-Version: 2026.11.13.8
 
     "sections": [{"name": "wear_plate_holes", "plane": {"axis": "z", "at": -40} | {"point": [x,y,z], "normal": [..]},
                   "within": [{"name": "h1", "center": [x, y, z], "radius": r} | {"name": "o", "box": [x0,y0,z0,

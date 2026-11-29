@@ -1,6 +1,5 @@
 """snappy.py — 3D meshes with snappyHexMesh: hexahedra refined towards the part, cut and snapped to its
 surface and sharp edges, with prism layers on its walls.
-Version: 2026.11.18.2
 
     mesh_snappy(study, folder) -> PolyMesh
 

@@ -1,5 +1,4 @@
 """meshsurf.py — closed triangle meshes (STL, OBJ, PLY) as a study's geometry, with named face groups.
-Version: 2026.11.06.1
 
     "geometry": {"stl": "body.stl"}                    one or several closed bodies (snappy meshes only)
     "geometry": {"stl": "car.obj", "scale": 1000}      model in metres: times 1000 to mm

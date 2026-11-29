@@ -1,5 +1,4 @@
 """esi_euler.py — two_phase on the ESI backend: OpenFOAM v2506's legacy multiphaseEulerFoam.
-Version: 2026.11.24.1
 
 Why: OpenFOAM 14's multiphaseEuler adds angular momentum to a solid-body rotation (+5 % in 1 s, water alone too), ESI's
 reacting family loses 6-8 % (MRF unstable); ESI's legacy multiphaseEulerFoam (the 2013 code: constant-density phases,

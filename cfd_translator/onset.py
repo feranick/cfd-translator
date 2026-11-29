@@ -1,6 +1,5 @@
 """onset.py — where a steady (MRF) single-phase run says vapour or air would appear, to screen impellers before
 two-phase sweeps.
-Version: 2026.11.13.4
 
     settings(study) -> dict | None                   c, thresholds (Pa abs, named), regions (as given)
     regions(study, mesh, plan, res) -> {name: mask, ...}, {name: how}   derived and given regions

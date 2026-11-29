@@ -1,6 +1,5 @@
 """mesher.py — the fluid domain as a PolyMesh: a structured box, Gmsh (tetrahedra, or a swept 2D mesh), or
 snappyHexMesh (mesh.mesher "snappy": snappy.py).
-Version: 2026.11.06.1
 
     mesh_study(study, workdir) -> PolyMesh
 

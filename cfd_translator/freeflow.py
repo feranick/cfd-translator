@@ -1,6 +1,5 @@
 """freeflow.py — a transient pump run whose inlet flow is free (solve.transient.free_flow): the flow is held while
 the run settles, then the inlet holds the total pressure that flow needed and the flow follows the pressure.
-Version: 2026.11.20.1
 
 Why (S50, the hand-built v2506 sliding run continued 5 revolutions, 2026.11.13): with the flow held, the head swung
 11-21 m and the eye pressure +-48 kPa (rms 19.7 kPa); with the inlet's total pressure held instead, the head was steady,

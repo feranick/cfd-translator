@@ -1,5 +1,4 @@
 """average.py — per-iteration monitors, window averages and the 'settled' criterion.
-Version: 2026.11.25.1
 
 Steady RANS of a machine with a rotating zone (MRF, frozen rotor) rarely reaches the residual target: the
 blade-volute interaction keeps the residuals at 1e-3..1e-2 while the integral quantities only wobble around a

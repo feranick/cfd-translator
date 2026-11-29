@@ -1,5 +1,4 @@
 """diverge.py — where a diverged run blew up: the worst cells of the fields written when it stopped.
-Version: 2026.11.17.9
 
 When the solver's log shows divergence (foam.divergence), a transient run is asked to write its fields and stop
 (stopAt writeNow, up to CFDT_DIVERGE_WRITE_S seconds) before it is killed; report() then reads the latest time

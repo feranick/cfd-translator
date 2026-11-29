@@ -2,7 +2,6 @@
 steps, each rank's cells with the largest projected volume fraction (fvMeshStitcher's measure) and Courant number,
 with the velocity, the mesh velocity and every face's flux of the worst (and of watched cells), to
 processor*/cfdtWhere.dat; and the reader that turns those files into results.solve.sliding.locator.
-Version: 2026.11.17.9
 
 From the S50 v14 port (nersc/s50_sliding_v14, jobs 61249082-61290075), where it found the cells the divergence
 started in. Opt-in (solve.transient.locator): the function object is compiled when foamRun starts (OpenFOAM's
