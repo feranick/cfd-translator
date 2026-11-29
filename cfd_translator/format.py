@@ -30,7 +30,7 @@ R_UNIVERSAL = 8314.462618          # J/(kmol K)
 MODELS = ("laminar", "kOmegaSST", "kOmegaSSTDES")
 TRANSIENT_KEYS = {"end_time", "average_from", "max_co", "write_interval", "init", "max_jobs", "dt", "continue",
                   "degrees_per_step", "correct_mesh_phi", "init_from", "init_fields", "p_below", "p_below_regions", "free_flow", "locator",
-                  "cells_per_step", "chain"}
+                  "cells_per_step", "chain", "ami_cache"}
 PROFILES = ("uniform", "parabolic")
 BOX_SIDES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
 RESERVED = ("walls", "frontAndBack")
@@ -194,7 +194,7 @@ MESH_KEYS = {"size", "refine", "cells", "grading", "extrude", "quads", "layers",
              "gap", "quality", "max_cells", "optimize", "procs"}
 LAYER_KEYS = {"n", "first", "y_plus", "growth", "on", "feature_angle", "at_openings"}
 SOLVE_KEYS = {"iterations", "residual", "relax", "procs", "transonic", "consistent", "start", "ramp", "average",
-              "transient", "init_from", "init_fields", "backend"}
+              "transient", "init_from", "init_fields", "backend", "esi_version"}
 AVERAGE_KEYS = {"window", "min_iterations", "drift", "scatter", "stderr", "until", "keep_snapshots",
                 "snapshot_windows"}
 REF_KEYS = {"velocity", "area", "length", "cofr", "drag_dir", "lift_dir", "p", "T"}

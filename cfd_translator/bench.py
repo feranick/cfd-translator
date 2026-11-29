@@ -14,7 +14,8 @@
   rotating_cylinder_euler   two-fluid, MRF: 0.1 mm bubbles migrate to the axis of a cylinder in solid-body rotation
                    at the drag law's rate (Stokes regime, Re < 1); the liquid turns with the walls; air conserved (Gmsh)
   rotating_cylinder_walls_euler   the same with the walls turning in the absolute frame (no MRF)
-  *_euler_esi      the three above on ESI v2506's legacy multiphaseEulerFoam (solve.backend 'esi'; by name, ESI)
+  *_euler_esi      the three above on ESI v2506's legacy multiphaseEulerFoam (solve.backend 'esi'; by name, ESI);
+                   '<name>@v2606' runs an ESI case on another installed ESI version
   duct_air_2pct    water + 2 % air (inlet_gas_fraction, compressibleVoF, LTS) in a duct: air out = air in, its
                    volume expanded by p_in / p_out (isothermal), the liquid flow as asked
   pipe_poiseuille  Hagen-Poiseuille pipe: dp = 8 mu L Q / (pi R^4) (swept disk mesh; Gmsh)
@@ -116,7 +117,28 @@ def _cavity_checks(re, tol):
     return f
 
 
-def _cases() -> dict:
+def _cases(names=None) -> dict:
+    """Every case by name; names like 'rotating_cylinder_euler_esi@v2606' add that ESI case on another ESI OpenFOAM
+    version (solve.esi_version)."""
+    C = _base_cases()
+    from .esi import _norm
+    for n in names or []:
+        base, _, ver = str(n).partition("@")
+        if ver and base in C and _norm(ver) and n not in C:
+            c = C[base]
+            st_ = _copy_study(c["study"]) if c.get("study") else None
+            if st_ is not None and (st_.get("solve") or {}).get("backend") == "esi":
+                st_["solve"]["esi_version"] = f"v{_norm(ver)}"
+                C[n] = {**c, "study": st_}
+    return C
+
+
+def _copy_study(st: dict) -> dict:
+    import copy as _copy
+    return _copy.deepcopy(st)
+
+
+def _base_cases() -> dict:
     C = {}
     # Couette: H = 0.1 m, U = 0.01 m/s, mu = 1e-3, depth 0.01 m, length 0.4 m
     C["couette_2d"] = {
@@ -928,7 +950,7 @@ def job_study(case: dict) -> dict:
 
 
 def run(solver: str, names=None, folder: Path = Path(".")) -> dict:
-    cases = _cases()
+    cases = _cases(names)
     if names:
         unknown = [n for n in names if n not in cases]
         if unknown:
@@ -1012,7 +1034,7 @@ def _wait_for_jobs(req: Path) -> dict:
 
 def evaluate(n: str, r: dict, cases: dict | None = None) -> dict:
     """A benchmark's verdict from its study result: every check against its tolerance."""
-    c = (cases or _cases())[n]
+    c = (cases or _cases([n]))[n]
     if not r.get("ok"):
         return {"ok": False, "passed": False, "why": r.get("why"), "error": r.get("error") or r.get("errors")}
     checks = []
@@ -1085,7 +1107,7 @@ def submit(solver: str, names=None) -> dict:
     """SLURM mode for the MCP tool: submit the cases as one request and return at once (the tool call would
     otherwise outlast the client's timeout: mochi, 2026.10.19). Returns {request, cases, skipped}; chains are
     left out (they run fea-translator here: run them by name with the CLI)."""
-    cases = _cases()
+    cases = _cases(names)
     skipped, todo = {}, []
     for n, c in cases.items():
         if names and n not in names:

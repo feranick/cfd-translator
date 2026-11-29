@@ -36,6 +36,12 @@ GUIDES = {
             "band (validation warns otherwise). Needs "
             "ESI OpenFOAM on the machine (machines(): status openfoam_esi). Not with energy, cavitation, porous zones, "
             "scalars, external flow, p_below or the locator (other/esi_v2506_backend.md).",
+            "ESI versions: runs use v2506 (the validated one) when it is installed, else the newest; solve.esi_version "
+            "(e.g. 'v2606') asks for another, refused when that version is not installed (status "
+            "openfoam_esi_installed lists them; CFDT_ESI_VERSION sets a machine's default). "
+            "solve.transient.ami_cache (v2512 and later): the cyclicAMI patches cache their interpolation weights "
+            "per angle bin (true: 360/degrees_per_step bins, best with a fixed step dividing the revolution; "
+            "Keysight reports 10-30 % at high core counts); results solve.sliding.ami_cache say whether it took.",
         ],
         "zone": [
             "A cylinder (center, axis, radius, span) around the rotor in open fluid: between the impeller's outer "

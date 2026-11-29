@@ -152,6 +152,8 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
 
     from . import foam as _foam
     _foam.PEAK_MB.clear()                     # this study's steps only (a worker runs several studies)
+    from .esi import select as _esi_select
+    _esi_select(study)                        # the ESI OpenFOAM version this study's ESI steps use (solve.esi_version)
 
     def record(*a, **k):
         return {**execution_record(*a, **k), "limits": limits,
@@ -316,6 +318,9 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
                     if esi_run:
                         out["solve"]["sliding"]["coupling"] = "cyclicAMI (ESI OpenFOAM)"
                         out["solve"]["backend"] = "esi"
+                        for k_ in ("esi_version", "ami_cache"):
+                            if sl.get(k_):
+                                out["solve"]["sliding"][k_] = sl[k_]
                     try:
                         qin = sum(float(v.get("Q") or 0.0) for v in (plan.get("inlets") or {}).values()) or None
                         if esi_run:

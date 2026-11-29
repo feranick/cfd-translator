@@ -17,9 +17,12 @@ conformal mesh, so the frozen-rotor flux loss across an AMI never arises). Then,
     foam.run(..., backend='esi')
         pimpleFoam; its log is log.foamRun, so cfdt's progress, divergence watch and results read it as before
 
-Environment: CFDT_FOAM_ESI (an ESI etc/bashrc), else the newest /usr/lib/openfoam/openfoam2*/etc/bashrc (the
-openfoam.com packages), else ~/OpenFOAM/OpenFOAM-v2*/etc/bashrc. One OpenFOAM per shell: each command sources only
-its backend's bashrc. Not in scope (refused): energy, cavitation, gas, porous zones, scalars, external flow, steady
+Environment: CFDT_FOAM_ESI (an ESI etc/bashrc), else one of /usr/lib/openfoam/openfoam2*/etc/bashrc (the openfoam.com
+packages), ~/OpenFOAM/OpenFOAM-v2*/etc/bashrc, /opt/OpenFOAM-v2*/etc/bashrc: the version a study asks for
+(solve.esi_version, e.g. "v2606"), else CFDT_ESI_VERSION, else v2506 (the version the backend was validated on) when it
+is installed, else the newest. Installing a newer ESI OpenFOAM beside v2506 therefore changes nothing until it is asked
+for. One OpenFOAM per shell: each command sources only its backend's bashrc. solve.transient.ami_cache (v2512 and
+later): the cyclicAMI patches cache their weights per angle bin (cacheSize; true: one bin per time step's rotation). Not in scope (refused): energy, cavitation, gas, porous zones, scalars, external flow, steady
 studies, p_below, the locator (its coded function object is OpenFOAM 14's).
 """
 from __future__ import annotations
@@ -65,7 +68,9 @@ def errors(st: dict) -> list[str]:
         return []
     if st.get("two_phase"):                      # the legacy two-fluid solver (esi_euler.py), MRF transient
         from .esi_euler import errors as legacy_errors
-        return legacy_errors(st)
+        ev = s.get("esi_version")
+        return legacy_errors(st) + ([] if ev is None or _norm(ev) else
+                                    ["solve.esi_version: an ESI OpenFOAM version such as 'v2506' or 'v2606'"])
     out = []
     tr = s.get("transient")
     if not isinstance(tr, dict):
@@ -82,6 +87,15 @@ def errors(st: dict) -> list[str]:
         out.append(f"solve.backend 'esi': external flow is not in the ESI backend; {V14}")
     if st.get("gravity"):
         out.append(f"solve.backend 'esi': gravity is not in the ESI backend; {V14}")
+    ev = s.get("esi_version")
+    if ev is not None and _norm(ev) is None:
+        out.append("solve.esi_version: an ESI OpenFOAM version such as 'v2506' or 'v2606' (default: v2506 when "
+                   "installed, else the newest)")
+    if isinstance(tr, dict) and "ami_cache" in tr:
+        c = tr["ami_cache"]
+        if not (isinstance(c, bool) or (isinstance(c, int) and 1 <= c <= 100000)):
+            out.append("solve.transient.ami_cache: true (one bin per time step's rotation: 360 / degrees_per_step) or "
+                       "the number of angle bins per revolution (cyclicAMI cacheSize; ESI v2512 and later)")
     if isinstance(tr, dict):
         if tr.get("p_below"):
             out.append("solve.backend 'esi': solve.transient.p_below uses an OpenFOAM 14 coded function object; leave it "
@@ -97,7 +111,9 @@ def errors(st: dict) -> list[str]:
 
 
 # ---- environment -------------------------------------------------------------------------------------------------
+PINNED = 2506              # the ESI version the backend was validated on (S50 sliding, the legacy two-fluid hold test)
 _FOUND: dict = {}
+_WANT: dict = {"v": None}  # the version this process's study asked for (select)
 
 
 def _ver(p: str) -> int:
@@ -105,24 +121,67 @@ def _ver(p: str) -> int:
     return int(m.group(1)) if m else -1
 
 
-def candidates() -> list[str]:
+def _norm(v) -> int | None:
+    """'v2606', '2606', 2606 -> 2606; else None."""
+    m = re.fullmatch(r"v?(\d{4})", str(v).strip()) if v is not None else None
+    return int(m.group(1)) if m else None
+
+
+def select(study: dict | None) -> int | None:
+    """The ESI version this process's runs use: the study's solve.esi_version, else CFDT_ESI_VERSION, else None
+    (v2506 when installed, else the newest)."""
+    v = _norm(((study or {}).get("solve") or {}).get("esi_version")) or _norm(os.environ.get("CFDT_ESI_VERSION"))
+    _WANT["v"] = v
+    return v
+
+
+def installed() -> list[dict]:
+    """Every ESI OpenFOAM bashrc found (newest first): [{'version': 'v2606', 'bashrc': ...}]."""
+    return [{"version": f"v{_ver(c)}", "bashrc": c} for c in candidates(all_=True)]
+
+
+def candidates(all_: bool = False) -> list[str]:
     env = os.environ.get("CFDT_FOAM_ESI")
-    if env:
+    if env and not all_:
         return [env]
     c = glob.glob("/usr/lib/openfoam/openfoam2*/etc/bashrc") + \
         glob.glob(os.path.expanduser("~/OpenFOAM/OpenFOAM-v2*/etc/bashrc")) + glob.glob("/opt/OpenFOAM-v2*/etc/bashrc")
-    c = [x for x in c if _ver(x) >= 0]
-    return sorted(c, key=_ver, reverse=True)
+    if env:
+        c.append(env)
+    c = sorted({x for x in c if _ver(x) >= 0}, key=_ver, reverse=True)
+    return c
 
 
-def find_esi(refresh: bool = False) -> dict | None:
+def _ordered(version: int | None) -> tuple[list[str], str | None]:
+    """The bashrc files to try for a version (None: v2506 first when installed, else newest first), and an error
+    when the version asked for is not installed."""
+    env = os.environ.get("CFDT_FOAM_ESI")
+    cands = candidates(all_=True)
+    if version is not None:
+        hit = [c for c in cands if _ver(c) == version]
+        if not hit:
+            have = ", ".join(f"v{_ver(c)}" for c in cands) or "none"
+            return [], (f"ESI OpenFOAM v{version} is not installed on this machine (found: {have}); install "
+                        f"openfoam{version}-default from openfoam.com, or leave solve.esi_version out")
+        return hit, None
+    if env:
+        return [env], None
+    pinned = [c for c in cands if _ver(c) == PINNED]
+    return pinned + [c for c in cands if c not in pinned], None
+
+
+def find_esi(refresh: bool = False, version: int | None = None) -> dict | None:
     """{'bashrc', 'version', 'pimpleFoam'} of an ESI OpenFOAM, {'error'} when the one found is not usable, None when
-    there is none. An openfoam.org environment (foamRun, no pimpleFoam) is refused."""
-    if "v" in _FOUND and not refresh:
-        return _FOUND["v"]
+    there is none. version: the one asked for (default: select()'s, else v2506 when installed, else the newest). An
+    openfoam.org environment (foamRun, no pimpleFoam) is refused."""
+    version = version if version is not None else _WANT["v"]
+    key = f"v{version}" if version else "default"
+    if key in _FOUND and not refresh:
+        return _FOUND[key]
     from .foam import _bash
-    res = None
-    for c in candidates():
+    cands, err = _ordered(version)
+    res = {"error": err} if err else None
+    for c in cands:
         foam = {"bashrc": c}
         try:
             r = _bash(foam, 'echo "v=$WM_PROJECT_VERSION"; echo "p=$(command -v pimpleFoam)"; '
@@ -138,8 +197,13 @@ def find_esi(refresh: bool = False) -> dict | None:
             continue
         res = {"bashrc": c, "version": v, "pimpleFoam": p}
         break
-    _FOUND["v"] = res
+    _FOUND[key] = res
     return res
+
+
+def version_number(e: dict | None) -> int:
+    """2606 for {'version': 'v2606'} (-1 when unknown)."""
+    return _norm((e or {}).get("version")) or -1
 
 
 def require() -> dict:
@@ -150,6 +214,21 @@ def require() -> dict:
                         "no ESI OpenFOAM found (install openfoam2506-default from openfoam.com, or set CFDT_FOAM_ESI "
                         "to its etc/bashrc)"))
     return e
+
+
+def ami_cache_size(tr: dict | None, e: dict | None) -> tuple[int | None, str | None]:
+    """cyclicAMI cacheSize for solve.transient.ami_cache (None when off), and a note when it is asked for but the
+    ESI version has no AMI cache (before v2512)."""
+    c = (tr or {}).get("ami_cache")
+    if not c:
+        return None, None
+    if version_number(e) < 2512:
+        return None, (f"solve.transient.ami_cache: ESI {(e or {}).get('version', '?')} has no AMI cache (v2512 and "
+                      "later): left out")
+    if c is True:
+        deg = float((tr or {}).get("degrees_per_step") or 1.0)
+        return max(1, int(round(360.0 / deg))), None
+    return int(c), None
 
 
 # ---- dictionaries ------------------------------------------------------------------------------------------------
@@ -171,14 +250,15 @@ def dynamic_mesh_dict(sl: dict) -> str:
     return _dict("dynamicMeshDict", "constant", body)
 
 
-def create_baffles_dict(sl: dict) -> str:
+def create_baffles_dict(sl: dict, cache_size: int | None = None) -> str:
     """A cyclicAMI pair from the faceZone (ESI: patches master/slave; the master takes the faces on the zone's side,
     which write_face_zone's flipMap makes the owner side)."""
     def side(key, name, other):
         return (f"            {key}\n            {{\n                name            {name};\n"
                 f"                type            cyclicAMI;\n                matchTolerance  {MATCH_TOL:g};\n"
                 f"                lowWeightCorrection {LOW_WEIGHT:g};\n                neighbourPatch  {other};\n"
-                "                transform       noOrdering;\n            }\n")
+                + (f"                cacheSize       {int(cache_size)};\n" if cache_size else "")
+                + "                transform       noOrdering;\n            }\n")
     body = (f"internalFacesOnly true;\n\nbaffles\n{{\n    {sl['group']}\n    {{\n        type            faceZone;\n"
             f"        zoneName        {sl['face_zone']};\n\n        patches\n        {{\n"
             + side("master", sl["rotor"], sl["stator"]) + side("slave", sl["stator"], sl["rotor"]) + "        }\n    }\n}")
@@ -422,7 +502,8 @@ def to_sliding(case: Path, plan: dict, mesh, run_step, procs: int = 1, launch: s
     f, flip = interface(mesh, mesh.zones[sl["zone"]])
     write_face_zone(poly, sl["face_zone"], f, flip)
     changed = zone_headers(poly)
-    (case / "system" / "createBafflesDict").write_text(create_baffles_dict(sl))
+    cache, cache_note = ami_cache_size(plan.get("transient"), find_esi())
+    (case / "system" / "createBafflesDict").write_text(create_baffles_dict(sl, cache))
     before = {p["name"]: p for p in mesh.patches}
     par = ""
     if procs > 1:
@@ -467,6 +548,12 @@ def to_sliding(case: Path, plan: dict, mesh, run_step, procs: int = 1, launch: s
     sl["patches_added"] = pair
     sl["ami_patches"] = {nm: "cyclicAMI" for nm in pair}
     sl["backend"] = "esi"
+    sl["esi_version"] = (find_esi() or {}).get("version")
+    if cache:                                    # did the patches keep it (createBaffles passes the patch entries on)?
+        bnd = [(case / f"processor{k}" / "constant" / "polyMesh" / "boundary") for k in range(procs)] if par \
+            else [poly / "boundary"]
+        kept = all(re.search(r"cacheSize\s+\d+", b.read_text(errors="replace")) for b in bnd if b.is_file())
+        sl["ami_cache"] = {"cacheSize": cache, "in_boundary": bool(kept)}
     if par:
         (case / DECOMPOSED).write_text(json.dumps({"procs": procs, "why": "sliding mesh (ESI cyclicAMI): built on the "
                                                   "decomposed case; results are read from processor*"}))
@@ -476,7 +563,10 @@ def to_sliding(case: Path, plan: dict, mesh, run_step, procs: int = 1, launch: s
             f"({sl['rotor']} | {sl['stator']}, lowWeightCorrection {LOW_WEIGHT:g})" +
             (f", built on the case decomposed for {procs} ranks (it stays decomposed)" if par else "") +
             (f"; zone files' header class set for ESI ({', '.join(changed)})" if changed else "") +
-            (f"; cyclicAMI entries added to {nf} field files" if nf else "")]
+            (f"; cyclicAMI entries added to {nf} field files" if nf else "") +
+            (f"; AMI cache of {cache} angle bins" + ("" if sl["ami_cache"]["in_boundary"] else
+             " asked for but not in the written boundary file (check the ESI version)") if cache else "")] + \
+        ([cache_note] if cache_note else [])
 
 
 # ---- notes of the sliding checks ---------------------------------------------------------------------------------

@@ -55,8 +55,9 @@ def tool_status() -> dict:
     from .foam import find_foam
 
     from . import executor
-    from .esi import find_esi
-    out = {"translator": __version__, "openfoam": find_foam(), "openfoam_esi": find_esi(), "default_solver": _solver(None),
+    from .esi import find_esi, installed as esi_installed
+    out = {"translator": __version__, "openfoam": find_foam(), "openfoam_esi": find_esi(),
+           "openfoam_esi_installed": esi_installed(), "default_solver": _solver(None),
            "procs": int(os.environ.get("CFDT_PROCS", "1")), "executor": executor.status()}
     for mod, key in (("gmsh", "gmsh"), ("build123d_translator", "build123d_translator"), ("fea_translator", "fea_translator")):
         try:
@@ -784,7 +785,8 @@ def brief(r: dict) -> dict:
     sl = sv.get("sliding")
     if isinstance(sl, dict):
         # the coupling's health in a few numbers: OpenFOAM 14's stitcher or ESI's AMI weights, the flux balance
-        c = {k: sl[k] for k in ("coupling", "degrees_per_step", "revolutions", "averaged_revolutions") if k in sl}
+        c = {k: sl[k] for k in ("coupling", "esi_version", "ami_cache", "degrees_per_step", "revolutions",
+                                "averaged_revolutions") if k in sl}
         ami = sl.get("ami")
         if isinstance(ami, dict):
             c["ami"] = {k: ami[k] for k in ("min", "max", "average_min", "average_max", "low_weight_faces_max")
@@ -1086,7 +1088,7 @@ def bench_status(bench_folder: str, wait_s: float = 45) -> dict:
         return {"bench": str(folder), "done": True, "passed": [], "failed": [], "skipped": meta["skipped"],
                 "unknown": meta.get("unknown", [])}
     st = status(meta["request"], wait_s)
-    cases = B._cases()
+    cases = B._cases(list(st["studies"]))
     res = {n: B.evaluate(n, r, cases) for n, r in st["studies"].items()}
     out = {"bench": str(folder), "request": meta["request"], "translator": meta.get("translator"), "done": st["done"],
            "passed": [n for n, v in res.items() if v.get("passed")],

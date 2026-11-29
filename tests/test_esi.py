@@ -363,3 +363,60 @@ def test_zone_holes_found_inside_the_cylinder(tmp_path):
     m.zones["rotor"] = keep
     zh = zone_holes(st, m, g, plan)["rotor"]
     assert zh["cells"] > 0 and zh["places"] and all(4.5 < p_["r_mm"] < 7.5 for p_ in zh["places"])
+
+
+def test_esi_version_selection_pins_v2506(monkeypatch):
+    """With v2506 and v2606 installed, runs use v2506 unless a study (solve.esi_version) or CFDT_ESI_VERSION asks for
+    another; a version that is not installed is refused with what is there (2026.11.29.4)."""
+    found = ["/usr/lib/openfoam/openfoam2606/etc/bashrc", "/usr/lib/openfoam/openfoam2506/etc/bashrc"]
+    monkeypatch.delenv("CFDT_FOAM_ESI", raising=False)
+    monkeypatch.delenv("CFDT_ESI_VERSION", raising=False)
+    monkeypatch.setattr(esi, "candidates", lambda all_=False: list(found))
+    cands, err = esi._ordered(None)
+    assert err is None and cands[0].endswith("openfoam2506/etc/bashrc")
+    cands, err = esi._ordered(2606)
+    assert err is None and cands == [found[0]]
+    cands, err = esi._ordered(2512)
+    assert cands == [] and "v2512 is not installed" in err and "v2606, v2506" in err
+    assert esi._norm("v2606") == 2606 and esi._norm(2512) == 2512 and esi._norm("2506") == 2506
+    assert esi._norm("latest") is None and esi._norm(None) is None
+    assert esi.select({"solve": {"esi_version": "v2606"}}) == 2606
+    monkeypatch.setenv("CFDT_ESI_VERSION", "v2512")
+    assert esi.select({"solve": {}}) == 2512
+    monkeypatch.delenv("CFDT_ESI_VERSION")
+    assert esi.select({}) is None
+    found.remove("/usr/lib/openfoam/openfoam2506/etc/bashrc")      # no v2506: the newest
+    assert esi._ordered(None)[0][0].endswith("openfoam2606/etc/bashrc")
+
+
+def test_ami_cache_size_and_baffles():
+    e25, e26 = {"version": "v2506"}, {"version": "v2606"}
+    assert esi.ami_cache_size({}, e26) == (None, None)
+    assert esi.ami_cache_size({"ami_cache": True, "degrees_per_step": 1}, e26) == (360, None)
+    assert esi.ami_cache_size({"ami_cache": True, "degrees_per_step": 0.5}, e26) == (720, None)
+    assert esi.ami_cache_size({"ami_cache": 180}, e26) == (180, None)
+    n, note = esi.ami_cache_size({"ami_cache": True}, e25)
+    assert n is None and "v2512" in note
+    sl = {"group": "g", "face_zone": "fz", "rotor": "r", "stator": "s"}
+    assert "cacheSize" not in esi.create_baffles_dict(sl)
+    assert esi.create_baffles_dict(sl, 360).count("cacheSize       360;") == 2
+
+
+def test_esi_version_and_ami_cache_validation():
+    from cfd_translator.esi import errors
+    base = {"solve": {"backend": "esi", "transient": {"end_time": 0.1, "ami_cache": True}, "esi_version": "v2606"},
+            "rotating": [{"name": "z", "motion": "sliding"}]}
+    assert not errors(base)
+    bad = {"solve": {"backend": "esi", "transient": {"end_time": 0.1, "ami_cache": "yes"}, "esi_version": "newest"},
+           "rotating": [{"name": "z", "motion": "sliding"}]}
+    e = errors(bad)
+    assert any("esi_version" in x for x in e) and any("ami_cache" in x for x in e)
+
+
+def test_bench_case_on_another_esi_version():
+    from cfd_translator import bench
+    C = bench._cases(["rotating_cylinder_euler_esi@v2606", "couette_2d@v2606", "rotating_cylinder_euler_esi@latest"])
+    st = C["rotating_cylinder_euler_esi@v2606"]["study"]
+    assert st["solve"]["esi_version"] == "v2606" and st["solve"]["backend"] == "esi"
+    assert "esi_version" not in C["rotating_cylinder_euler_esi"]["study"]["solve"]      # the base case is untouched
+    assert "couette_2d@v2606" not in C and "rotating_cylinder_euler_esi@latest" not in C
