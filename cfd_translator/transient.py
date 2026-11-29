@@ -114,7 +114,9 @@ def settings(study: dict, mesh=None) -> dict | None:
                    # is known; None: no cap). NCC ladder 2026.11.14: the S50 ran at 1.5 and diverged at 8.5
                    cells_per_step=(None if esi or ("cells_per_step" in tr and tr["cells_per_step"] is None)
                                    else float(tr.get("cells_per_step", 2.0))),
-                   **({"backend": "esi"} if esi else {}))
+                   **({"backend": "esi"} if esi else {}),
+                   # ESI v2512+: the cyclicAMI pair caches its weights per angle bin (esi.ami_cache_size)
+                   **({"ami_cache": tr["ami_cache"]} if esi and tr.get("ami_cache") else {}))
     return out
 
 

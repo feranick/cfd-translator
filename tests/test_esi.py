@@ -441,3 +441,14 @@ def test_missing_esi_version_refused_at_submission(monkeypatch):
     monkeypatch.setattr(esi, "find_esi", lambda refresh=False, version=None: None)
     monkeypatch.setattr(esi, "installed", lambda: [])
     assert "installed here: none" in esi.install_problems({"solve": {"backend": "esi"}})[0]
+
+
+def test_ami_cache_reaches_the_plan():
+    """solve.transient.ami_cache must reach the run's plan (esi.to_sliding reads plan['transient']): the mochi rung 2
+    test (3420) asked for it and ran without, because transient.settings dropped the key (2026.11.29.6)."""
+    from cfd_translator.transient import settings
+    s = settings(_esi_study(degrees_per_step=1, ami_cache=True))
+    assert s["ami_cache"] is True
+    assert esi.ami_cache_size(s, {"version": "v2606"}) == (360, None)
+    assert "ami_cache" not in settings(_esi_study(degrees_per_step=1))
+    assert validate_study(_esi_study(degrees_per_step=1, ami_cache=True))["ok"]
