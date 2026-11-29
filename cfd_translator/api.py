@@ -555,7 +555,9 @@ def start(studies: dict, solver: str | None = None, request_name: str | None = N
     from .transient import continue_problems, init_problems
     for n, st in studies.items():
         if isinstance(st, dict) and n not in pre:
-            cp = continue_problems(st) + init_problems(st, list(studies), n) + _after_problems(folder, n, st, studies)
+            from .esi import install_problems
+            cp = continue_problems(st) + init_problems(st, list(studies), n) + _after_problems(folder, n, st, studies) \
+                + install_problems(st)
             if cp:
                 pre[n] = cp
     invalid, jobs = {}, []

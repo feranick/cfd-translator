@@ -196,9 +196,28 @@ def find_esi(refresh: bool = False, version: int | None = None) -> dict | None:
                             f"{', foamRun found: openfoam.org' if f else ''})"}
             continue
         res = {"bashrc": c, "version": v, "pimpleFoam": p}
+        if version is None and not os.environ.get("CFDT_FOAM_ESI") and _ver(c) != PINNED:
+            res["note"] = (f"ESI OpenFOAM v{PINNED} (the validated version) is not installed here: {v} used "
+                           "(solve.esi_version chooses one explicitly)")
         break
     _FOUND[key] = res
     return res
+
+
+def install_problems(study: dict) -> list[str]:
+    """At submission on the machine that will run it: an ESI study (solve.backend 'esi') whose ESI OpenFOAM is not
+    installed here (the version it asks for, or none at all) is refused at once, with what is installed, instead of
+    failing after meshing."""
+    s = (study or {}).get("solve") or {}
+    if s.get("backend") != "esi":
+        return []
+    v = _norm(s.get("esi_version")) or _norm(os.environ.get("CFDT_ESI_VERSION"))
+    e = find_esi(version=v)
+    if e and "error" not in e:
+        return []
+    have = ", ".join(i["version"] for i in installed()) or "none"
+    return [f"solve.backend 'esi': {(e or {}).get('error') or 'no ESI OpenFOAM on this machine'} (installed here: "
+            f"{have}); choose a machine that has it (run.host), or change solve.esi_version"]
 
 
 def version_number(e: dict | None) -> int:
@@ -566,7 +585,7 @@ def to_sliding(case: Path, plan: dict, mesh, run_step, procs: int = 1, launch: s
             (f"; cyclicAMI entries added to {nf} field files" if nf else "") +
             (f"; AMI cache of {cache} angle bins" + ("" if sl["ami_cache"]["in_boundary"] else
              " asked for but not in the written boundary file (check the ESI version)") if cache else "")] + \
-        ([cache_note] if cache_note else [])
+        ([cache_note] if cache_note else []) + ([find_esi()["note"]] if (find_esi() or {}).get("note") else [])
 
 
 # ---- notes of the sliding checks ---------------------------------------------------------------------------------

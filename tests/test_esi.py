@@ -420,3 +420,24 @@ def test_bench_case_on_another_esi_version():
     assert st["solve"]["esi_version"] == "v2606" and st["solve"]["backend"] == "esi"
     assert "esi_version" not in C["rotating_cylinder_euler_esi"]["study"]["solve"]      # the base case is untouched
     assert "couette_2d@v2606" not in C and "rotating_cylinder_euler_esi@latest" not in C
+
+
+def test_missing_esi_version_refused_at_submission(monkeypatch):
+    """An ESI study asking for a version this machine lacks is refused when it is submitted, naming what is
+    installed (not after meshing)."""
+    monkeypatch.delenv("CFDT_ESI_VERSION", raising=False)
+    monkeypatch.setattr(esi, "installed", lambda: [{"version": "v2606", "bashrc": "a"}, {"version": "v2506", "bashrc": "b"}])
+
+    def fake(refresh=False, version=None):
+        return {"version": "v2606", "bashrc": "a", "pimpleFoam": "p"} if version in (None, 2606) else \
+            {"error": f"ESI OpenFOAM v{version} is not installed on this machine (found: v2606, v2506)"}
+    monkeypatch.setattr(esi, "find_esi", fake)
+    st = {"solve": {"backend": "esi", "esi_version": "v2512"}}
+    e = esi.install_problems(st)
+    assert len(e) == 1 and "v2512 is not installed" in e[0] and "installed here: v2606, v2506" in e[0]
+    assert not esi.install_problems({"solve": {"backend": "esi", "esi_version": "v2606"}})
+    assert not esi.install_problems({"solve": {"backend": "esi"}})
+    assert not esi.install_problems({"solve": {}})                        # not an ESI study: nothing checked
+    monkeypatch.setattr(esi, "find_esi", lambda refresh=False, version=None: None)
+    monkeypatch.setattr(esi, "installed", lambda: [])
+    assert "installed here: none" in esi.install_problems({"solve": {"backend": "esi"}})[0]
