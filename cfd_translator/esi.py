@@ -285,7 +285,15 @@ def create_baffles_dict(sl: dict, cache_size: int | None = None) -> str:
                 f"                type            cyclicAMI;\n                matchTolerance  {MATCH_TOL:g};\n"
                 f"                lowWeightCorrection {LOW_WEIGHT:g};\n                neighbourPatch  {other};\n"
                 + (f"                cacheSize       {int(cache_size)};\n" if cache_size else "")
-                + "                transform       noOrdering;\n            }\n")
+                + "                transform       noOrdering;\n"
+                # the cache bins its weights by angle about the rotation axis: without rotationCentre/rotationAxis
+                # v2606 aborts ('Dominant coordinate axis cannot have zero length', mochi 3423); as in v2606's
+                # mixerVesselAMI2D tutorial, beside transform noOrdering
+                + (f"                rotationCentre  ({o[0]:.12g} {o[1]:.12g} {o[2]:.12g});\n"
+                   f"                rotationAxis    ({ax[0]:.12g} {ax[1]:.12g} {ax[2]:.12g});\n" if cache_size else "")
+                + "            }\n")
+    o = np.asarray(sl.get("center_mm", [0, 0, 0]), float) * SCALE
+    ax = np.asarray(sl.get("axis", [0, 0, 1]), float)
     body = (f"internalFacesOnly true;\n\nbaffles\n{{\n    {sl['group']}\n    {{\n        type            faceZone;\n"
             f"        zoneName        {sl['face_zone']};\n\n        patches\n        {{\n"
             + side("master", sl["rotor"], sl["stator"]) + side("slave", sl["stator"], sl["rotor"]) + "        }\n    }\n}")

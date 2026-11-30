@@ -404,9 +404,13 @@ def test_ami_cache_size_and_baffles():
     assert esi.ami_cache_size({"ami_cache": 180}, e26) == (180, None)
     n, note = esi.ami_cache_size({"ami_cache": True}, e25)
     assert n is None and "v2512" in note
-    sl = {"group": "g", "face_zone": "fz", "rotor": "r", "stator": "s"}
-    assert "cacheSize" not in esi.create_baffles_dict(sl)
-    assert esi.create_baffles_dict(sl, 360).count("cacheSize       360;") == 2
+    sl = {"group": "g", "face_zone": "fz", "rotor": "r", "stator": "s", "center_mm": [0, 0, -82.25], "axis": [0, 0, 1]}
+    plain = esi.create_baffles_dict(sl)
+    assert "cacheSize" not in plain and "rotationAxis" not in plain
+    cached = esi.create_baffles_dict(sl, 360)
+    # the cache needs the axis (v2606 aborted without it: mochi 3423); as v2606's mixerVesselAMI2D tutorial (2026.11.30.1)
+    assert cached.count("cacheSize       360;") == 2 and cached.count("transform       noOrdering;") == 2
+    assert cached.count("rotationCentre  (0 0 -0.08225);") == 2 and cached.count("rotationAxis    (0 0 1);") == 2
 
 
 def test_esi_version_and_ami_cache_validation():
