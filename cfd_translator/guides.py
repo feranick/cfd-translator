@@ -27,7 +27,7 @@ GUIDES = {
             "(the default, Courant 2): at a fixed 1 degree it diverged on rung 2 (1.74 cells per step) and on the S50 "
             "where ESI cyclicAMI ran the same mesh stably; so it costs many more steps per revolution.",
             "solve.backend 'esi' (explicit, sliding only): the same mesh, checks and steady MRF start, then the sliding "
-            "run in ESI OpenFOAM (v2506 pimpleFoam, a cyclicAMI pair on the zone's cylinder) at a fixed "
+            "run in ESI OpenFOAM (v2606 or later, pimpleFoam, a cyclicAMI pair on the zone's cylinder) at a fixed "
             "degrees_per_step (1 by default, no cells_per_step cap): the production route for sliding studies at 1 "
             "degree a step (rung 2: stable at Courant 6-11 where OpenFOAM 14 diverged). Results as on OpenFOAM 14, plus solve.sliding.ami (the AMI's weights). "
             "Cost about 150 core-seconds per million cells per step: the S50 on a 13.2 M-cell mesh takes 110 s a step on "
@@ -36,10 +36,12 @@ GUIDES = {
             "band (validation warns otherwise). Needs "
             "ESI OpenFOAM on the machine (machines(): status openfoam_esi). Not with energy, cavitation, porous zones, "
             "scalars, external flow, p_below or the locator (other/esi_v2506_backend.md).",
-            "ESI versions: runs use v2506 (the validated one) when it is installed, else the newest; solve.esi_version "
-            "(e.g. 'v2606') asks for another, refused when that version is not installed (status "
-            "openfoam_esi_installed lists them; CFDT_ESI_VERSION sets a machine's default). "
-            "solve.transient.ami_cache (v2512 and later): the cyclicAMI patches cache their interpolation weights "
+            "ESI versions: v2606 or later (v2606 reproduced v2506, the first validated, on the hold tests and rung 2); an "
+            "older install is refused with the upgrade (sudo apt install openfoam2606). Runs use the newest installed; "
+            "solve.esi_version (e.g. 'v2606') asks for one, refused at submission when it is not installed there "
+            "(status openfoam_esi_installed lists them; CFDT_ESI_VERSION sets a machine's default; CFDT_FOAM_ESI, a "
+            "bashrc, overrides all, used as given). "
+            "solve.transient.ami_cache: the cyclicAMI patches cache their interpolation weights "
             "per angle bin (true: 360/degrees_per_step bins, best with a fixed step dividing the revolution; "
             "Keysight reports 10-30 % at high core counts); results solve.sliding.ami_cache say whether it took.",
         ],

@@ -1,4 +1,4 @@
-"""esi.py — the ESI OpenFOAM (openfoam.com v2506) backend for sliding meshes: cyclicAMI instead of OpenFOAM 14's
+"""esi.py — the ESI OpenFOAM (openfoam.com, v2606 or later) backend for sliding meshes: cyclicAMI instead of OpenFOAM 14's
 non-conformal coupling, for gap-dominated pumps where NCC needs far smaller steps (other/esi_v2506_backend.md).
 
 Selected explicitly with solve.backend 'esi' (never silently), only for a transient study with a sliding zone. The
@@ -19,9 +19,10 @@ conformal mesh, so the frozen-rotor flux loss across an AMI never arises). Then,
 
 Environment: CFDT_FOAM_ESI (an ESI etc/bashrc), else one of /usr/lib/openfoam/openfoam2*/etc/bashrc (the openfoam.com
 packages), ~/OpenFOAM/OpenFOAM-v2*/etc/bashrc, /opt/OpenFOAM-v2*/etc/bashrc: the version a study asks for
-(solve.esi_version, e.g. "v2606"), else CFDT_ESI_VERSION, else v2506 (the version the backend was validated on) when it
-is installed, else the newest. Installing a newer ESI OpenFOAM beside v2506 therefore changes nothing until it is asked
-for. One OpenFOAM per shell: each command sources only its backend's bashrc. solve.transient.ami_cache (v2512 and
+(solve.esi_version, e.g. "v2606"), else CFDT_ESI_VERSION, else the newest installed. The oldest supported is MIN_VERSION
+(v2606: it reproduced v2506, on which the backend was first validated, to every printed digit on the two-fluid hold
+tests and to 0.01 % in power on rung 2, 29 Nov 2026); an older install is refused with the upgrade to make. CFDT_FOAM_ESI
+(a bashrc path) is the escape hatch: it is used as given, whatever its version. One OpenFOAM per shell: each command sources only its backend's bashrc. solve.transient.ami_cache (v2512 and
 later): the cyclicAMI patches cache their weights per angle bin (cacheSize; true: one bin per time step's rotation). Not in scope (refused): energy, cavitation, gas, porous zones, scalars, external flow, steady
 studies, p_below, the locator (its coded function object is OpenFOAM 14's).
 """
@@ -70,7 +71,7 @@ def errors(st: dict) -> list[str]:
         from .esi_euler import errors as legacy_errors
         ev = s.get("esi_version")
         return legacy_errors(st) + ([] if ev is None or _norm(ev) else
-                                    ["solve.esi_version: an ESI OpenFOAM version such as 'v2506' or 'v2606'"])
+                                    ["solve.esi_version: an ESI OpenFOAM version, v2606 or later (e.g. 'v2606')"])
     out = []
     tr = s.get("transient")
     if not isinstance(tr, dict):
@@ -89,8 +90,8 @@ def errors(st: dict) -> list[str]:
         out.append(f"solve.backend 'esi': gravity is not in the ESI backend; {V14}")
     ev = s.get("esi_version")
     if ev is not None and _norm(ev) is None:
-        out.append("solve.esi_version: an ESI OpenFOAM version such as 'v2506' or 'v2606' (default: v2506 when "
-                   "installed, else the newest)")
+        out.append("solve.esi_version: an ESI OpenFOAM version, v2606 or later (e.g. 'v2606'; default: the newest "
+                   "installed)")
     if isinstance(tr, dict) and "ami_cache" in tr:
         c = tr["ami_cache"]
         if not (isinstance(c, bool) or (isinstance(c, int) and 1 <= c <= 100000)):
@@ -111,7 +112,9 @@ def errors(st: dict) -> list[str]:
 
 
 # ---- environment -------------------------------------------------------------------------------------------------
-PINNED = 2506              # the ESI version the backend was validated on (S50 sliding, the legacy two-fluid hold test)
+MIN_VERSION = 2606         # the oldest ESI version supported (v2506 retired 29 Nov 2026: v2606 reproduced it)
+UPGRADE = ("install ESI OpenFOAM v2606 or later (Ubuntu/Debian: sudo apt install openfoam2606, from "
+           "https://dl.openfoam.com), or set CFDT_FOAM_ESI to an ESI etc/bashrc to use another as it is")
 _FOUND: dict = {}
 _WANT: dict = {"v": None}  # the version this process's study asked for (select)
 
@@ -129,7 +132,7 @@ def _norm(v) -> int | None:
 
 def select(study: dict | None) -> int | None:
     """The ESI version this process's runs use: the study's solve.esi_version, else CFDT_ESI_VERSION, else None
-    (v2506 when installed, else the newest)."""
+    (the newest installed, v2606 or later)."""
     v = _norm(((study or {}).get("solve") or {}).get("esi_version")) or _norm(os.environ.get("CFDT_ESI_VERSION"))
     _WANT["v"] = v
     return v
@@ -153,26 +156,32 @@ def candidates(all_: bool = False) -> list[str]:
 
 
 def _ordered(version: int | None) -> tuple[list[str], str | None]:
-    """The bashrc files to try for a version (None: v2506 first when installed, else newest first), and an error
-    when the version asked for is not installed."""
+    """The bashrc files to try for a version (None: the newest first, v2606 or later), and an error when the version
+    asked for is not installed or none supported is (older ones are named, with the upgrade)."""
     env = os.environ.get("CFDT_FOAM_ESI")
     cands = candidates(all_=True)
+    have = ", ".join(f"v{_ver(c)}" for c in cands) or "none"
     if version is not None:
+        if version < MIN_VERSION:
+            return [], (f"ESI OpenFOAM v{version} is older than the oldest supported, v{MIN_VERSION}: ask for "
+                        f"v{MIN_VERSION} or later (solve.esi_version), or {UPGRADE}")
         hit = [c for c in cands if _ver(c) == version]
         if not hit:
-            have = ", ".join(f"v{_ver(c)}" for c in cands) or "none"
             return [], (f"ESI OpenFOAM v{version} is not installed on this machine (found: {have}); install "
-                        f"openfoam{version}-default from openfoam.com, or leave solve.esi_version out")
+                        f"openfoam{version} from openfoam.com, or leave solve.esi_version out")
         return hit, None
     if env:
         return [env], None
-    pinned = [c for c in cands if _ver(c) == PINNED]
-    return pinned + [c for c in cands if c not in pinned], None
+    ok = [c for c in cands if _ver(c) >= MIN_VERSION]
+    if not ok:
+        return [], (f"no supported ESI OpenFOAM on this machine (found: {have}; the oldest supported is "
+                    f"v{MIN_VERSION}): {UPGRADE}")
+    return ok, None
 
 
 def find_esi(refresh: bool = False, version: int | None = None) -> dict | None:
     """{'bashrc', 'version', 'pimpleFoam'} of an ESI OpenFOAM, {'error'} when the one found is not usable, None when
-    there is none. version: the one asked for (default: select()'s, else v2506 when installed, else the newest). An
+    there is none. version: the one asked for (default: select()'s, else the newest installed, v2606 or later). An
     openfoam.org environment (foamRun, no pimpleFoam) is refused."""
     version = version if version is not None else _WANT["v"]
     key = f"v{version}" if version else "default"
@@ -196,9 +205,9 @@ def find_esi(refresh: bool = False, version: int | None = None) -> dict | None:
                             f"{', foamRun found: openfoam.org' if f else ''})"}
             continue
         res = {"bashrc": c, "version": v, "pimpleFoam": p}
-        if version is None and not os.environ.get("CFDT_FOAM_ESI") and _ver(c) != PINNED:
-            res["note"] = (f"ESI OpenFOAM v{PINNED} (the validated version) is not installed here: {v} used "
-                           "(solve.esi_version chooses one explicitly)")
+        if os.environ.get("CFDT_FOAM_ESI") and version is None and (_norm(v) or 0) < MIN_VERSION:
+            res["note"] = (f"CFDT_FOAM_ESI points at ESI OpenFOAM {v}, older than the oldest supported "
+                           f"(v{MIN_VERSION}): used as given, not validated")
         break
     _FOUND[key] = res
     return res
@@ -230,8 +239,7 @@ def require() -> dict:
     e = find_esi()
     if not e or "error" in e:
         raise FoamError("solve.backend 'esi': " + ((e or {}).get("error") or
-                        "no ESI OpenFOAM found (install openfoam2506-default from openfoam.com, or set CFDT_FOAM_ESI "
-                        "to its etc/bashrc)"))
+                        "no ESI OpenFOAM found: " + UPGRADE))
     return e
 
 

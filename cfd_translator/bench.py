@@ -14,7 +14,7 @@
   rotating_cylinder_euler   two-fluid, MRF: 0.1 mm bubbles migrate to the axis of a cylinder in solid-body rotation
                    at the drag law's rate (Stokes regime, Re < 1); the liquid turns with the walls; air conserved (Gmsh)
   rotating_cylinder_walls_euler   the same with the walls turning in the absolute frame (no MRF)
-  *_euler_esi      the three above on ESI v2506's legacy multiphaseEulerFoam (solve.backend 'esi'; by name, ESI);
+  *_euler_esi      the three above on ESI's legacy multiphaseEulerFoam (v2606+) (solve.backend 'esi'; by name, ESI);
                    '<name>@v2606' runs an ESI case on another installed ESI version
   duct_air_2pct    water + 2 % air (inlet_gas_fraction, compressibleVoF, LTS) in a duct: air out = air in, its
                    volume expanded by p_in / p_out (isothermal), the liquid flow as asked
@@ -669,7 +669,7 @@ def _base_cases() -> dict:
             mod(st_)
             C[f"rotating_cylinder{'' if mrf else '_walls'}_euler_{nm}"] = {"study": st_, "checks": _rc_checks,
                                                                            "ref": False, "needs": ["gmsh"], "slow": True}
-    # the same three on ESI v2506's legacy multiphaseEulerFoam (solve.backend 'esi'; esi_euler.py): by name, on a
+    # the same three on ESI's legacy multiphaseEulerFoam (v2606+) (solve.backend 'esi'; esi_euler.py): by name, on a
     # machine with ESI OpenFOAM (carbonio)
     for nm in ("bubble_column_euler", "rotating_cylinder_euler", "rotating_cylinder_walls_euler"):
         st_ = _copy.deepcopy(C[nm]["study"])

@@ -31,7 +31,7 @@ import numpy as np
 
 SCALE = 1e-3
 SOLVER = "multiphaseEulerFoam"
-LABEL = "multiphaseEulerFoam (ESI v2506, legacy two-fluid)"
+LABEL = "multiphaseEulerFoam (ESI v2606+, legacy two-fluid)"
 
 
 def is_legacy(study: dict) -> bool:
@@ -66,7 +66,7 @@ def errors(st: dict) -> list[str]:
 
 def notes(st: dict) -> list[str]:
     tp = st.get("two_phase") or {}
-    out = ["two-phase on ESI v2506's legacy multiphaseEulerFoam: both phases at constant density (the air's at "
+    out = ["two-phase on ESI's legacy multiphaseEulerFoam: both phases at constant density (the air's at "
            "p_ref_Pa), one mixture turbulence model, transient only"]
     if st.get("model") == "kOmegaSST" and tp.get("turbulent_dispersion", True):
         out.append("two_phase.turbulent_dispersion: not in the legacy solver (left out)")

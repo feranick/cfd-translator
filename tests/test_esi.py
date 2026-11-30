@@ -1,4 +1,4 @@
-"""The ESI OpenFOAM (v2506) backend for sliding meshes (esi.py): validation, settings, the dialect's dictionaries,
+"""The ESI OpenFOAM (v2606+; first built on v2506) backend for sliding meshes (esi.py): validation, settings, the dialect's dictionaries,
 the function objects, the zone headers, the AMI log, and the run sequence with OpenFOAM stand-ins (no OpenFOAM here:
 what the dictionaries do in v2506 is checked against the hand-built S50 v2506 case, not run)."""
 from __future__ import annotations
@@ -365,28 +365,35 @@ def test_zone_holes_found_inside_the_cylinder(tmp_path):
     assert zh["cells"] > 0 and zh["places"] and all(4.5 < p_["r_mm"] < 7.5 for p_ in zh["places"])
 
 
-def test_esi_version_selection_pins_v2506(monkeypatch):
-    """With v2506 and v2606 installed, runs use v2506 unless a study (solve.esi_version) or CFDT_ESI_VERSION asks for
-    another; a version that is not installed is refused with what is there (2026.11.29.4)."""
-    found = ["/usr/lib/openfoam/openfoam2606/etc/bashrc", "/usr/lib/openfoam/openfoam2506/etc/bashrc"]
+def test_esi_version_selection_minimum_v2606(monkeypatch):
+    """v2606 or later: the newest installed is used unless a study (solve.esi_version) or CFDT_ESI_VERSION asks for
+    another; a version not installed, or older than v2606, is refused; a machine with only older ones is told to
+    upgrade; CFDT_FOAM_ESI is used as given (2026.11.29.7)."""
+    found = ["/usr/lib/openfoam/openfoam2612/etc/bashrc", "/usr/lib/openfoam/openfoam2606/etc/bashrc",
+             "/usr/lib/openfoam/openfoam2506/etc/bashrc"]
     monkeypatch.delenv("CFDT_FOAM_ESI", raising=False)
     monkeypatch.delenv("CFDT_ESI_VERSION", raising=False)
     monkeypatch.setattr(esi, "candidates", lambda all_=False: list(found))
     cands, err = esi._ordered(None)
-    assert err is None and cands[0].endswith("openfoam2506/etc/bashrc")
-    cands, err = esi._ordered(2606)
-    assert err is None and cands == [found[0]]
-    cands, err = esi._ordered(2512)
-    assert cands == [] and "v2512 is not installed" in err and "v2606, v2506" in err
+    assert err is None and cands == found[:2]                            # newest first, v2506 left out
+    assert esi._ordered(2606) == ([found[1]], None)
+    cands, err = esi._ordered(2506)
+    assert cands == [] and "older than the oldest supported, v2606" in err and "apt install openfoam2606" in err
+    cands, err = esi._ordered(2706)
+    assert cands == [] and "v2706 is not installed" in err and "v2612, v2606, v2506" in err
+    del found[:2]                                                       # only v2506: upgrade
+    cands, err = esi._ordered(None)
+    assert cands == [] and "no supported ESI OpenFOAM" in err and "found: v2506" in err and "openfoam2606" in err
+    monkeypatch.setenv("CFDT_FOAM_ESI", "/opt/OpenFOAM-v2506/etc/bashrc")  # the escape hatch: as given
+    assert esi._ordered(None) == (["/opt/OpenFOAM-v2506/etc/bashrc"], None)
+    monkeypatch.delenv("CFDT_FOAM_ESI")
     assert esi._norm("v2606") == 2606 and esi._norm(2512) == 2512 and esi._norm("2506") == 2506
     assert esi._norm("latest") is None and esi._norm(None) is None
     assert esi.select({"solve": {"esi_version": "v2606"}}) == 2606
-    monkeypatch.setenv("CFDT_ESI_VERSION", "v2512")
-    assert esi.select({"solve": {}}) == 2512
+    monkeypatch.setenv("CFDT_ESI_VERSION", "v2612")
+    assert esi.select({"solve": {}}) == 2612
     monkeypatch.delenv("CFDT_ESI_VERSION")
     assert esi.select({}) is None
-    found.remove("/usr/lib/openfoam/openfoam2506/etc/bashrc")      # no v2506: the newest
-    assert esi._ordered(None)[0][0].endswith("openfoam2606/etc/bashrc")
 
 
 def test_ami_cache_size_and_baffles():
