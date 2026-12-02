@@ -1,3 +1,3 @@
 """cfd-translator: CFD studies (geometry, fluid, boundary conditions on faces) to OpenFOAM cases and checked results."""
 
-__version__ = "2026.11.30.1"
+__version__ = "2026.12.02.1"

@@ -537,8 +537,9 @@ def continue_problems(study: dict) -> list[str]:
     t = latest_time(src / "case") if (src / "case").is_dir() else None
     if t is None:
         return [f"solve.transient.continue: {src} has no written time to continue from"]
-    if float(tr["end_time"]) <= t * (1 + 1e-9):
-        return [f"solve.transient.continue: end_time must be after the run's latest time ({t:g} s)"]
+    if float(tr["end_time"]) < t * (1 - 1e-6):
+        return [f"solve.transient.continue: end_time must not be before the run's latest time ({t:g} s): the same "
+                "end_time only redoes the finishing, a later one goes on solving"]
     return []
 
 

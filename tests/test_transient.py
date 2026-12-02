@@ -211,7 +211,7 @@ def test_continue_a_finished_run(tmp_path, monkeypatch):
     new = dict(CH, solve={"transient": {"end_time": 6.0, "continue": "run_a/s"}})
     assert api.validate({"n": new})["ok"]
     early = dict(CH, solve={"transient": {"end_time": 2.0, "continue": "run_a/s"}})
-    assert "after the run's latest time" in api.validate({"n": early})["studies"]["n"]["errors"][0]
+    assert "must not be before the run's latest time" in api.validate({"n": early})["studies"]["n"]["errors"][0]
     assert "no transient run" in api.validate({"n": dict(CH, solve={"transient": {"end_time": 6.0, "continue": "x/y"}})}
                                                )["studies"]["n"]["errors"][0]
     # keep the averages

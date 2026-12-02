@@ -9,6 +9,7 @@ bash that sources the bashrc. CFDT_PROCS > 1 runs in parallel (decomposePar, mpi
 from __future__ import annotations
 
 import glob
+import json
 import math
 import os
 import re
@@ -238,6 +239,72 @@ def session_rss_mb(sid: int) -> float:
         except (OSError, IndexError, ValueError):
             continue
     return tot / 2 ** 20
+
+
+class finish_stage:
+    """with finish_stage('read_fields'): ... records the largest memory (MB) this process's session holds during a
+    step after the solver (the fields, averages, results, pictures: the Python process and children in its session;
+    OpenFOAM steps run in their own sessions and are measured by _wait) as PEAK_MB['finish:<name>']. Sampled every
+    second in a thread; never raises."""
+
+    def __init__(self, name: str):
+        self.key = f"finish:{name}"
+        self._stop = None
+
+    def _sample(self):
+        sid = os.getsid(0)
+        k = 0
+        while not self._stop.wait(1.0):
+            self._take(sid)
+            k += 1
+            if k % 10 == 0:
+                self._note("running")
+
+    def _take(self, sid):
+        try:
+            mb = session_rss_mb(sid)
+            PEAK_MB[self.key] = round(max(PEAK_MB.get(self.key, 0.0), mb), 1)
+        except Exception:  # noqa: BLE001 (a measurement must never stop a run)
+            pass
+
+    def _note(self, state: str):
+        """FINISH_FILE (the study's finishing.json): the step under way and its peak so far, for a job killed in it."""
+        if FINISH_FILE[0] is None:
+            return
+        try:
+            f = Path(FINISH_FILE[0])
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(json.dumps({"stage": self.key.split(":", 1)[1], "state": state,
+                                       "peak_mb": PEAK_MB.get(self.key), "at": round(time.time(), 1),
+                                       "peaks_mb": {k: v for k, v in PEAK_MB.items()}}))
+            tmp.replace(f)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __enter__(self):
+        import threading
+        try:
+            self._stop = threading.Event()
+            self._take(os.getsid(0))
+            self._note("running")
+            self._t = threading.Thread(target=self._sample, daemon=True)
+            self._t.start()
+        except Exception:  # noqa: BLE001
+            self._stop = None
+        return self
+
+    def __exit__(self, *exc):
+        if self._stop is not None:
+            self._stop.set()
+            try:
+                self._take(os.getsid(0))
+            except Exception:  # noqa: BLE001
+                pass
+            self._note("done" if exc[0] is None else f"failed ({exc[0].__name__})")
+        return False
+
+
+FINISH_FILE = [None]               # the running study's finishing.json (runner sets it), for finish_stage
 
 
 STAGE_OF = None                    # snappy.stage_of, set by the mesher: peaks per snappyHexMesh stage
@@ -563,19 +630,44 @@ def run(case: Path, timeout: float = 3600, procs: int | None = None, resume: boo
         t = latest_time(case)
         reached = bool(m and t is not None and t >= end_tolerance(float(m.group(1)), cdt))
         out["time"] = t
+        if m and t is not None and not reached:
+            # the solver ran to endTime but did not write it (a write grid that misses endTime): the run is over all
+            # the same. Taking it for unfinished sent every next job back to the last time written, to solve the same
+            # stretch again (mochi, Rogue v4c-EL, 2026-12-02: jobs 10-13 each reached 3.0 s and wrote only 2.934,
+            # 2.954, 2.982, 2.991 s). The fields are the last ones written; the monitors cover the whole run
+            tl = solver_end(log, float(m.group(1)), cdt)
+            if tl is not None:
+                reached = True
+                out["end_not_written"] = {"reached": tl, "written": t}
     out["reached_end"] = reached
     if procs > 1 and reached and not dec:
         _step(foam, "reconstructPar -latestTime", "log.reconstructPar", case, timeout)
     return out
 
 
+def solver_end(log: str, end: float, control_dict: str) -> float | None:
+    """The time the solver ended at when its log says it ran to endTime ('End' after the last 'Time ='), else None."""
+    tail = (log or "")[-200000:]
+    ts = re.findall(r"^Time = ([-+0-9.eE]+)s?\s*$", tail, re.M)
+    if not ts or not re.search(r"^End\s*$", tail.rsplit("\nTime = ", 1)[-1], re.M):
+        return None
+    try:
+        tl = float(ts[-1])
+    except ValueError:
+        return None
+    return tl if tl >= end_tolerance(end, control_dict) else None
+
+
 def align_writes(case: Path) -> float | None:
-    """Make endTime a write time for this run. OpenFOAM counts write times from the run's own start time, so after a
-    resume (each SLURM job of a multi-job run starts from the latest time written) the write grid shifts and the last
-    step is written only by chance. carbonio, 2026-11-18: a run resumed at 0.0021264 s wrote 0.0028161 and 0.0031609
-    s, then reached endTime 0.00344828 without writing it; the next job started again from 0.0031609 s, and so on until
-    max_jobs. The top-level writeInterval becomes (endTime - start) / k, the nearest k at or above the asked interval's
-    count. Returns the interval written, or None (nothing to do)."""
+    """Make endTime a write time for this run. The write grid is counted from beginTime: OpenFOAM.org reads it from
+    controlDict, else from the start time's uniform/time (the time the run first began: 0), else the run's own start
+    time (OpenFOAM.org's Time::setControls). ESI counts from the run's start time. carbonio, 2026-11-18 (counted from
+    the start): a run resumed at 0.0021264 s wrote 0.0028161 and 0.0031609 s, then reached endTime 0.00344828 without
+    writing it. mochi, 2026-12-02 (counted from 0, through uniform/time): a 3-s DES run resumed at 2.9083 s with the
+    interval set to 0.0917 s wrote 2.9343 s (32 x 0.0917) and ended at 3.0 s unwritten; each next job started from the
+    last time written and did the same. So the top-level writeInterval becomes (endTime - start) / k, the nearest k at
+    or above the asked interval's count, and beginTime is set to the start time: the grid then starts where the run
+    does in both. Returns the interval written, or None (nothing to do)."""
     from .transient import latest_time
     f = Path(case) / "system" / "controlDict"
     try:
@@ -600,6 +692,11 @@ def align_writes(case: Path) -> float | None:
     cd = re.sub(r"^writeInterval\s+[-+0-9.eE]+\s*;", f"writeInterval   {w_new:.12g};", cd, count=1, flags=re.M)
     if not m_w0:
         cd = cd.replace(f"writeInterval   {w_new:.12g};", f"writeInterval   {w_new:.12g};\n// cfdt writeInterval {w:.12g}", 1)
+    bt = f"beginTime       {t0:.12g};"
+    if re.search(r"^beginTime\s+[-+0-9.eE]+\s*;", cd, re.M):
+        cd = re.sub(r"^beginTime\s+[-+0-9.eE]+\s*;", bt, cd, count=1, flags=re.M)
+    else:
+        cd = re.sub(r"^(endTime\s+[-+0-9.eE]+\s*;)", lambda mm: mm.group(1) + "\n\n" + bt, cd, count=1, flags=re.M)
     f.write_text(cd)
     return w_new
 

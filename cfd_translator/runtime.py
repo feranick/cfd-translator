@@ -43,9 +43,38 @@ def oom_advice(folder: Path) -> str:
     n = int(job.get("procs") or 1)
     had = f" ({mem} with {n} rank{'s' if n != 1 else ''})" if mem else ""
     cells = f"; about {int(job['cells_estimate']):,} cells were estimated" if job.get("cells_estimate") else ""
-    return (f"SLURM killed the job for memory{had}{cells}: give the study more, \"run\": {{\"mem\": \"<more>\"}} "
-            "(within study_format's status.executor.caps; it replaces a --mem in CFDT_SLURM_ARGS), or run it on a "
-            "machine with more memory (run.host), or make fewer cells")
+    return (f"SLURM killed the job for memory{had}{cells}{where_killed(folder)}: give the study more, \"run\": "
+            "{\"mem\": \"<more>\"} (within study_format's status.executor.caps; it replaces a --mem in CFDT_SLURM_ARGS), "
+            "or run it on a machine with more memory (run.host), or make fewer cells" + finish_only_hint(folder))
+
+
+def where_killed(folder: Path) -> str:
+    """' in the finishing step images (peak 31,200 MB so far)' when finishing.json shows a step under way."""
+    try:
+        f = json.loads((Path(folder) / "finishing.json").read_text())
+    except (OSError, ValueError):
+        return ""
+    if f.get("state") != "running":
+        return ""
+    pk = f" (peak {f['peak_mb']:,.0f} MB so far)" if f.get("peak_mb") else ""
+    return f", in the finishing step '{f.get('stage')}'{pk}"
+
+
+def finish_only_hint(folder: Path) -> str:
+    """For a transient run whose solver had written end_time: a continuation with the same end_time only finishes."""
+    try:
+        st = json.loads((Path(folder) / "transient.json").read_text())
+        study = json.loads((Path(folder).parent / "request.json").read_text())["studies"][Path(folder).name]
+        end = float(study["solve"]["transient"]["end_time"])
+        from .transient import latest_time
+        t = latest_time(Path(folder) / "case")
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    if not st or t is None or t < end * (1 - 1e-6):
+        return ""
+    return (f". The solver had finished (t = {t:g} s written): a new study with solve.transient.continue: "
+            f"'{Path(folder).parent.name}/{Path(folder).name}', the same end_time and more run.mem only redoes the "
+            "finishing (fields, averages, pictures)")
 
 
 def _study_procs(study: dict):

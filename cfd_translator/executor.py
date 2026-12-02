@@ -1192,6 +1192,37 @@ def final_state(acct: str | None, log: str, folder: Path | None = None) -> tuple
     return J.classify_end(RT, acct, log if has_log else "", has_log=has_log, folder=folder, job=job)
 
 
+def ended_job_detail(folder: Path) -> dict:
+    """For a job that left the queue without a result: the last lines of job.log and of the solver's log (log_tail,
+    solver_log_tail), the time the solver reached and the last time written (a transient run), its earlier jobs
+    (job_records), and the finishing step it was in (finishing.json): what one would otherwise read on the machine."""
+    folder = Path(folder)
+    out = {}
+    try:
+        if (folder / "job.log").is_file():
+            out["log_tail"] = [ln for ln in J.tail(folder / "job.log", 15).splitlines() if ln.strip()][-10:]
+        sl = folder / "case" / "log.foamRun"
+        if sl.is_file():
+            out["solver_log_tail"] = [ln for ln in J.tail(sl, 12).splitlines() if ln.strip()][-8:]
+        tf = folder / "transient.json"
+        if tf.is_file():
+            from .runner import log_time
+            from .transient import latest_time
+            st = json.loads(tf.read_text())
+            out["transient"] = {"t_reached": log_time(sl), "t_written": latest_time(folder / "case"),
+                                "segment": (st.get("job") or {}).get("segment")}
+            if st.get("jobs"):
+                out["job_records"] = st["jobs"][-4:]
+        ff = folder / "finishing.json"
+        if ff.is_file():
+            f = json.loads(ff.read_text())
+            if f.get("state") == "running":
+                out["finishing_step"] = {k: f[k] for k in ("stage", "peak_mb", "peaks_mb") if f.get(k) is not None}
+    except Exception as exc:  # noqa: BLE001 (detail must never stop the classification)
+        out["detail_error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
 def slurm_states(request: Path, names: list[str], studies: dict | None = None, write: bool = True) -> dict:
     """{name: {"state", ...}} for the request's studies that have job.json and no result: llmt-runtime's job_states
     (one squeue call; sacct, else job.log, for jobs that left the queue or that squeue lists in a final state; a job
@@ -1254,7 +1285,7 @@ def slurm_states(request: Path, names: list[str], studies: dict | None = None, w
                 except Exception:  # noqa: BLE001
                     prog = {}
                 keep = {k: prog[k] for k in ("time", "end_time", "eta_min_max", "mesh", "iteration",
-                                             "max_iterations") if k in prog}
+                                             "max_iterations", "previous_jobs", "time_went_back") if k in prog}
                 if keep:
                     st.update(keep)
                     st["stage"] = (f"between jobs: segment {j.get('segment')} queued" if j.get("segment")
@@ -1283,6 +1314,7 @@ def slurm_states(request: Path, names: list[str], studies: dict | None = None, w
             state = "failed"
         res = {"name": n, "ok": False, "state": state, "why": why, "job_id": jid,
                "execution": {"executor": "slurm", "slurm_job": jid}}
+        res.update(ended_job_detail(request / n))
         if write:
             write_atomic(request / n / f"{n}.json", json.dumps(res, indent=1))
         out[n] = res

@@ -287,7 +287,12 @@ GUIDES = {
             "against the tunnel.",
             "Cost: 726k cells, 66,584 time steps, ~22 h on 9 procs over 3 SLURM jobs (queue included). To extend a "
             "finished run use solve.transient.continue: '<request>/<study>' with a later end_time (and a later "
-            "average_from to start the averages again) instead of starting over.",
+            "average_from to start the averages again) instead of starting over. With the same end_time it only redoes "
+            "the finishing (fields, averages, results, pictures), e.g. with more run.mem after a job killed there.",
+            "Each job's end is recorded (progress 'previous_jobs': where it started, what it wrote, how far its log got, "
+            "why it ended; 'time_went_back' when a job solves a stretch again), 'writes' says how much a cancel now "
+            "would lose, and a job that writes nothing new stops the run instead of handing over. "
+            "execution.memory_peak_mb has each finishing step's peak (finish:read_fields, averages, images, ...).",
             "Variants that differ near one feature (a wheel spat): start them from the baseline's flow with "
             "solve.transient.init_from '<request>/<study>' (U, p, k, omega mapped with mapFields; no steady init) "
             "and a shorter run, e.g. end_time 2.5 with average_from 0.5 instead of 4 and 1.",

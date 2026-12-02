@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tarfile
 import time
 import traceback
@@ -152,6 +153,7 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
 
     from . import foam as _foam
     _foam.PEAK_MB.clear()                     # this study's steps only (a worker runs several studies)
+    _foam.FINISH_FILE[0] = Path(folder) / "finishing.json"     # the finishing step under way (a job killed in it)
     from .esi import select as _esi_select
     _esi_select(study)                        # the ESI OpenFOAM version this study's ESI steps use (solve.esi_version)
 
@@ -275,7 +277,8 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
                     out["init_from"] = _init_steady(case, study, plan, init_src, folder, t_job, timeout, warns)
                 info = foam.run(case, timeout, use)
             out["execution"] = record(procs_req, use, info.get("launch"), info.get("binding", "default"))
-            fields = foam.read_fields(case, mesh, plan, mean=transient, internal_flux=bool(study.get("sections")))
+            with foam.finish_stage("read_fields"):
+                fields = foam.read_fields(case, mesh, plan, mean=transient, internal_flux=bool(study.get("sections")))
             lg = info["log"]
             out["solve"] = {"openfoam": info.get("openfoam"), **({"openfoam_build": info["openfoam_build"]}
                                                                 if info.get("openfoam_build") else {}),
@@ -289,7 +292,10 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
                                     reached_time=info.get("time"), time_steps=tstate.get("time_steps"),
                                     jobs=tstate.get("segments", 0) + 1, init_iterations=tstate.get("init_iterations"),
                                     averaged_fields=bool(fields.get("averaged")),
-                                    **({"stopped": tstate["stopped"]} if tstate.get("stopped") else {}))
+                                    **({"stopped": tstate["stopped"]} if tstate.get("stopped") else {}),
+                                    **({"end_not_written": info["end_not_written"]} if info.get("end_not_written")
+                                       else {}),
+                                    **({"job_records": tstate["jobs"]} if tstate.get("jobs") else {}))
                 out["solve"].pop("first_residuals", None)
                 from .transient import courant_stats
                 co = courant_stats(case / "log.foamRun")
@@ -407,7 +413,9 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
             warns += fields.get("notes", [])
         t2 = time.perf_counter()
         from .post import check_expect, results
-        res, w = results(study, mesh, plan, fields)
+        from .foam import finish_stage
+        with finish_stage("results"):
+            res, w = results(study, mesh, plan, fields)
         warns += w
         if plan.get("swirl_snap") and not transient:
             from .swirl import attach_window
@@ -429,7 +437,8 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
         if solver != "ref" and plan.get("monitors"):
             from .average import average_results
             try:
-                avg, w = average_results(case, plan, res)
+                with finish_stage("averages"):
+                    avg, w = average_results(case, plan, res)
             except Exception as exc:  # noqa: BLE001
                 avg, w = None, [f"averaging failed ({type(exc).__name__}: {exc}); final-iteration values kept"]
             warns += w
@@ -454,12 +463,14 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
         out["results"] = res
         from .render import default_images, render, save_state
         try:
-            save_state(folder, mesh, plan, fields, study)
+            with finish_stage("save_state"):
+                save_state(folder, mesh, plan, fields, study)
         except Exception as exc:  # noqa: BLE001
             warns.append(f"could not save the state for re-rendering: {exc}")
         if study.get("images"):
             specs = default_images(study, mesh) if study["images"] is True else study["images"]
-            imgs, w = render(study, mesh, plan, fields, folder / "images", specs, name)
+            with finish_stage("images"):
+                imgs, w = render(study, mesh, plan, fields, folder / "images", specs, name)
             warns += w
             out["images"] = imgs
         if study.get("expect"):
@@ -479,6 +490,8 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
             out["files"]["paraview"] = str(case / "case.foam")
         out["seconds"] = {"mesh_case": round(t1 - t0, 3), "solve": round(t2 - t1, 3),
                           "results": round(time.perf_counter() - t2, 3)}
+        if _foam.PEAK_MB and isinstance(out.get("execution"), dict):
+            out["execution"]["memory_peak_mb"] = dict(_foam.PEAK_MB)     # the solver's and each finishing step's
     except Exception as exc:  # noqa: BLE001
         from .foam import Cancelled
         if _foam.PEAK_MB and isinstance(out.get("execution"), dict):
@@ -1046,6 +1059,10 @@ def _continue_transient(study: dict, folder: Path):
     new["init"] = 0
     plan["transient"] = new
     notes = [f"continued from {src} at t = {t:g} s"]
+    if float(tr["end_time"]) <= t * (1 + 1e-6):
+        new["end_time"] = max(float(new["end_time"]), t)
+        notes.append(f"finish only: {src.name} is already written at end_time ({t:g} s), so nothing is solved again; "
+                     "the fields, averages, results and pictures are made from it")
     if new["average_from"] > old_from * (1 + 1e-9) and new["average_from"] > 0:
         restart_averages(folder / "case")
         notes.append(f"time averages start again at {new['average_from']:g} s")
@@ -1088,9 +1105,17 @@ def _solve_transient(case: Path, study: dict, plan: dict, timeout: float, procs:
         sf.write_text(json.dumps(state))
     margin = min(900.0, max(60.0, 0.1 * timeout))
     job = os.environ.get("SLURM_JOB_ID")
+    from .transient import latest_time as _latest
+    t_begin = _latest(case) if state.get("started") else None      # where this job starts from (the last time written)
     if job:                                              # when this job stops itself (diverge-free): job_ends
+        prev_end = previous_job_end(folder, state, case)
+        if prev_end:
+            state.setdefault("jobs", []).append(prev_end)
+            warns.append(f"job {prev_end['job']} (segment {prev_end.get('segment')}) ended without finishing its part: "
+                         f"{prev_end['why']}")
         state["job"] = {"id": job, "segment": int(state.get("segments", 0)) + 1, "started": round(t_job, 1),
-                        "stops_at": round(t_job + timeout - margin, 1), "limit_at": round(t_job + timeout, 1)}
+                        "stops_at": round(t_job + timeout - margin, 1), "limit_at": round(t_job + timeout, 1),
+                        "records": True, **({"t_start": t_begin} if t_begin is not None else {})}
         save()
         _chain_next(folder, study, tr, state, timeout, warns)
         save()
@@ -1215,26 +1240,52 @@ def _solve_transient(case: Path, study: dict, plan: dict, timeout: float, procs:
     if co:
         state.setdefault("courant", []).append({"segment": int(state.get("segments", 0)) + 1, "time": info.get("time"),
                                                 **co})
+    rec = {"job": job or "local", "segment": int(state.get("segments", 0)) + 1, "t_start": t_begin,
+           "t_written": info.get("time"), "t_reached": log_time(case / "log.foamRun"),
+           "ended_at": round(time.time(), 1)}
+    if info.get("end_not_written"):
+        enw = info["end_not_written"]
+        warns.append(f"the solver ran to end_time ({enw['reached']:g} s) but OpenFOAM did not write it: the fields "
+                     f"(and their time averages) are those of t = {enw['written']:g} s; the monitors and force "
+                     "histories cover the whole run")
     if info.get("reached_end"):
+        state.setdefault("jobs", []).append(dict(rec, ended="end_time reached"))
         save()
         return info
+    progressed = t_begin is None or (info.get("time") is not None and float(info["time"]) > float(t_begin) * (1 + 1e-9)
+                                     + 1e-12)
     state["segments"] = int(state.get("segments", 0)) + 1
     save()
     from .executor import STOP_FILE, hand_over, stop_requested, submit
-    if job and stop_requested(folder):
+    if not progressed:
+        # nothing written past where this job started: a next job would start from the same time and do the same
+        # (the loop of mochi, 2026-12-02): the run stops here with what it has
+        state["stopped"] = (f"after job {state['segments']}: it wrote nothing past t = {t_begin:g} s (reached "
+                            f"{rec['t_reached']} s in its log)")
+        state.setdefault("jobs", []).append(dict(rec, ended="no progress: stopped"))
+        save()
+        warns.append(f"the run was stopped: job {state['segments']} started at t = {t_begin:g} s and wrote no later time "
+                     f"(its log reached {rec['t_reached']} s), so a next job would solve the same stretch again. Results "
+                     f"at t = {info.get('time')} s of {tr['end_time']} s; see the case's log.foamRun.part* files")
+    elif job and stop_requested(folder):
         # cancel(at='job_end'): this job's results, no next job; the run can go on from them (solve.transient.continue)
         state["stopped"] = f"after job {state['segments']} at t = {info.get('time')} s (cancel at job_end)"
+        state.setdefault("jobs", []).append(dict(rec, ended="stopped (cancel at job_end)"))
         save()
         warns.append(f"the run was stopped at the end of job {state['segments']} as asked (cancel at job_end, "
                      f"{STOP_FILE}): results at t = {info.get('time')} s of {tr['end_time']} s; go on with "
                      "solve.transient.continue: '<request>/<study>'")
     elif job and state["segments"] < tr["max_jobs"]:
+        state.setdefault("jobs", []).append(dict(rec, ended="time budget: wrote and stopped, next job continues"))
+        save()
         nxt = hand_over(folder) or submit(folder.parent, folder.name, study, after=job, segment=state["segments"] + 1)
         if nxt.get("job_id"):
             return {"continued": True, "time": info.get("time"), "end_time": tr["end_time"], "next_job": nxt["job_id"],
                     "segment": state["segments"] + 1}
         warns.append(f"could not submit the next job ({nxt.get('why')}): results at t = {info.get('time')} s")
     else:
+        state.setdefault("jobs", []).append(dict(rec, ended="max_jobs reached" if job else "one local run's time"))
+        save()
         warns.append(f"the run stopped at t = {info.get('time')} s of {tr['end_time']} s "
                      f"({'max_jobs reached' if job else 'one local run: raise run.timeout_s'}): the averages cover less "
                      "time than asked")
@@ -1242,6 +1293,47 @@ def _solve_transient(case: Path, study: dict, plan: dict, timeout: float, procs:
         fm = foam.find_foam()
         foam._step(fm, "reconstructPar -latestTime", "log.reconstructPar", case, 3600)
     return info
+
+
+def log_time(log: Path) -> float | None:
+    """The last simulated time a solver log reached ('Time = ...'), from its end."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, os.path.getsize(log) - 200000))
+            tail = f.read().decode(errors="replace")
+    except OSError:
+        return None
+    ts = re.findall(r"^Time = ([-+0-9.eE]+)s?\s*$", tail, re.M)
+    try:
+        return float(ts[-1]) if ts else None
+    except ValueError:
+        return None
+
+
+def previous_job_end(folder: Path, state: dict, case: Path) -> dict | None:
+    """The record of the run's previous SLURM job when it ended without saying how (killed for memory or time,
+    cancelled, a node lost): why (from the end of job.log, as the status classifies a job that left the queue), the
+    time its log reached and the last time written. None when it recorded its own end, or for runs started before
+    2026.12.02.1 (no records)."""
+    prev = state.get("job") or {}
+    me = os.environ.get("SLURM_JOB_ID")
+    if not prev.get("id") or not prev.get("records") or str(prev["id"]) == str(me):
+        return None
+    if any(str(r.get("job")) == str(prev["id"]) for r in state.get("jobs") or []):
+        return None
+    from .executor import final_state
+    from .transient import latest_time
+    from llmt_runtime import jobs as J
+    log = Path(folder) / "job.log"
+    tail = J.tail(log, 40) if log.is_file() else "(no job.log)"
+    try:
+        st, why = final_state(None, tail, folder)
+    except Exception as exc:  # noqa: BLE001 (a record must never stop the run)
+        st, why = "unknown", f"not classified ({type(exc).__name__}: {exc})"
+    last = [ln for ln in tail.splitlines() if ln.strip()][-5:]
+    return {"job": str(prev["id"]), "segment": prev.get("segment"), "t_start": prev.get("t_start"),
+            "t_written": latest_time(case), "t_reached": log_time(Path(case) / "log.foamRun"),
+            "ended": f"abnormally: {st}", "why": why, "log_tail": last, "seen_at": round(time.time(), 1)}
 
 
 def _chain_next(folder: Path, study: dict, tr: dict, state: dict, timeout: float, warns: list) -> None:

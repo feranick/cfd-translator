@@ -436,6 +436,53 @@ def _solver_limit(log: Path) -> str | None:
     return None
 
 
+def write_info(case: Path, t: float, rate: float) -> dict | None:
+    """When a running transient job writes its fields next, and how much a cancel now would lose: the write interval
+    (simulated s, from controlDict's writeInterval and beginTime as the job set them), the next write time, and the
+    wall-clock minutes between writes at this job's pace (rate: simulated s per wall s). A job stopping at its own
+    limit writes first (stopAt writeNow), so only a cancel or a kill loses the time since the last write."""
+    import re as _re
+    try:
+        cd = (Path(case) / "system" / "controlDict").read_text()
+    except OSError:
+        return None
+    wc = _re.search(r"^writeControl\s+(\w+)\s*;", cd, _re.M)
+    mw = _re.search(r"^writeInterval\s+([-+0-9.eE]+)\s*;", cd, _re.M)
+    if not (wc and mw) or wc.group(1) not in ("runTime", "adjustableRunTime"):
+        return None
+    w = float(mw.group(1))
+    mb = _re.search(r"^beginTime\s+([-+0-9.eE]+)\s*;", cd, _re.M)
+    b = float(mb.group(1)) if mb else None
+    out = {"interval_s": float(f"{w:.6g}"), "wall_min_per_write": round(w / rate / 60, 1)}
+    if b is not None and w > 0:
+        import math as _m
+        nxt = b + (_m.floor((t - b) / w + 1e-9) + 1) * w
+        out.update(next_at_s=float(f"{nxt:.8g}"), next_in_min=round(max(nxt - t, 0.0) / rate / 60, 1))
+        out["note"] = ("a cancel now loses the time since the last write (up to wall_min_per_write); cancel at "
+                       "'job_end' or the job's own stop write first")
+    return out
+
+
+def job_history(tst: dict) -> dict:
+    """From transient.json: how this run's earlier jobs ended (previous_jobs: the last 4, with the time each started
+    from, wrote and reached, and why it ended), and a warning when this job started before where an earlier one had
+    got to (the time it reached was not written, so that stretch is solved again)."""
+    recs = [r for r in tst.get("jobs") or [] if isinstance(r, dict)]
+    out = {}
+    if recs:
+        keep = ("job", "segment", "ended", "why", "t_start", "t_written", "t_reached", "log_tail")
+        out["previous_jobs"] = [{k: r[k] for k in keep if r.get(k) is not None} for r in recs[-4:]]
+    j = tst.get("job") or {}
+    t0 = j.get("t_start")
+    reached = [float(r["t_reached"]) for r in recs if r.get("t_reached") is not None]
+    if t0 is not None and reached and max(reached) > float(t0) * (1 + 1e-9) + 1e-12:
+        r = max(recs, key=lambda x: float(x.get("t_reached") or -1))
+        out["time_went_back"] = (f"this job started from t = {float(t0):g} s, the last time written, but job {r.get('job')} "
+                                 f"had reached {float(r['t_reached']):g} s ({r.get('ended', 'ended')}): "
+                                 f"{float(r['t_reached']) - float(t0):.4g} s of simulated time are solved again")
+    return out
+
+
 def _progress_of(d: Path, study: dict) -> dict:
     """Where a running study is: meshing, or iteration i of at most n with an upper-bound ETA."""
     import re as _re
@@ -517,6 +564,10 @@ def _progress_of(d: Path, study: dict) -> dict:
                 out["eta_min_max"] = round((T - t1) / rate / 60, 1)
                 out["note"] = ("eta for the rest of the simulated time at this job's pace; a run longer than one job "
                                "goes on in the next (job.json segment)")
+                wi = write_info(d / "case", t1, rate)
+                if wi:
+                    out["writes"] = wi
+        out.update(job_history(tst))
         try:
             out["job_segment"] = json.loads((d / "job.json").read_text()).get("segment", 1)
         except (OSError, json.JSONDecodeError):
