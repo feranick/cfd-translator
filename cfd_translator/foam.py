@@ -201,7 +201,8 @@ def install_signal_handlers() -> None:
 
 
 def _bash(foam: dict, cmd: str, cwd: Path, timeout: float, capture: bool = False, cancel_file: Path | None = None,
-          deadline: float | None = None, on_deadline=None, watch_log: Path | None = None, mem_log: Path | None = None):
+          deadline: float | None = None, on_deadline=None, watch_log: Path | None = None, mem_log: Path | None = None,
+          place_key: str | None = None):
     """Runs cmd in a bash that sources OpenFOAM. Long commands (not capture) run in their own process group,
     which a timeout or the cancel flag kills as a whole (mpirun and every rank, not only bash). At the epoch
     time deadline, on_deadline() is called once (a transient run asked to write and stop)."""
@@ -212,7 +213,7 @@ def _bash(foam: dict, cmd: str, cwd: Path, timeout: float, capture: bool = False
     p = subprocess.Popen(["bash", "-c", src + cmd], cwd=str(cwd), start_new_session=True, env=env)
     _ACTIVE.add(p)
     try:
-        return _wait(p, cmd, timeout, cancel_file, deadline, on_deadline, watch_log, mem_log)
+        return _wait(p, cmd, timeout, cancel_file, deadline, on_deadline, watch_log, mem_log, place_key)
     finally:
         _ACTIVE.discard(p)
 
@@ -322,9 +323,10 @@ def _log_stage(log: Path | None) -> str | None:
         return None
 
 
-def _wait(p, cmd, timeout, cancel_file, deadline, on_deadline, watch_log, mem_log=None):
+def _wait(p, cmd, timeout, cancel_file, deadline, on_deadline, watch_log, mem_log=None, place_key=None):
     t0 = time.time()
     fired = False
+    look_place = [t0 + s for s in PLACE_AT_S] if place_key else []
     next_look = t0 + WATCH_S
     next_mem = t0 + 1.0
     _LAST_PEAK[0] = 0.0
@@ -338,6 +340,14 @@ def _wait(p, cmd, timeout, cancel_file, deadline, on_deadline, watch_log, mem_lo
                 stg = _log_stage(mem_log)
                 if stg:
                     _STAGE_PEAK[stg] = max(_STAGE_PEAK.get(stg, 0.0), mb)
+            except Exception:  # noqa: BLE001 (a measurement must never stop a run)
+                pass
+        if look_place and time.time() >= look_place[0]:     # where the ranks run (execution.mpi.placement)
+            look_place.pop(0)
+            try:
+                pl = placement(p.pid)
+                if pl:
+                    PLACEMENT[place_key] = pl
             except Exception:  # noqa: BLE001 (a measurement must never stop a run)
                 pass
         if watch_log is not None and time.time() >= next_look:
@@ -515,7 +525,8 @@ def _step(foam: dict, cmd: str, logname: str, case: Path, timeout: float, raise_
         rc = _bash(foam, f"{cmd} > {logname} 2>&1", case, timeout=timeout,
                    cancel_file=Path(case).parent / "cancel", deadline=deadline, on_deadline=on_deadline,
                    watch_log=Path(case) / logname if any(x in cmd for x in ("foamRun", "pimpleFoam", "multiphaseEulerFoam")) else None,
-                   mem_log=Path(case) / logname if "snappyHexMesh" in cmd else None).returncode
+                   mem_log=Path(case) / logname if "snappyHexMesh" in cmd else None,
+                   place_key=logname if " -parallel" in cmd else None).returncode
     except subprocess.TimeoutExpired as exc:
         raise FoamError(f"{cmd.split()[0]} took more than {timeout:.0f} s (CFDT_TIMEOUT)") from exc
     finally:
@@ -589,7 +600,8 @@ def run(case: Path, timeout: float = 3600, procs: int | None = None, resume: boo
             _step(foam, "decomposePar -force" + (" -latestTime" if resume else ""), "log.decomposePar", case, timeout)
         lp = launch(procs)
         out["launch"] = lp
-        out["binding"] = "hwthread" if "--map-by hwthread" in lp else "default"
+        out["binding"] = ("hwthread" if "--map-by hwthread" in lp else "core" if "--bind-to core" in lp else
+                          "default")
         solve = (f"{lp} {solver} -parallel", "log.foamRun")
     else:
         solve = (solver, "log.foamRun")
@@ -841,15 +853,116 @@ def physical_cores() -> int:
     return len(cores)
 
 
+def cpu_topology(cpus=None) -> dict:
+    """{cpu: (package, core_id, numa node or None)} for these logical CPUs (default: this process's), from sysfs."""
+    if cpus is None:
+        cpus = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else set(range(os.cpu_count() or 1))
+    out = {}
+    for c in cpus:
+        t = Path(f"/sys/devices/system/cpu/cpu{c}/topology")
+        try:
+            pk, co = (t / "physical_package_id").read_text().strip(), (t / "core_id").read_text().strip()
+        except OSError:
+            pk, co = "?", str(c)
+        nodes = glob.glob(f"/sys/devices/system/cpu/cpu{c}/node*")
+        out[int(c)] = (pk, co, int(nodes[0].rsplit("node", 1)[1]) if nodes else None)
+    return out
+
+
+def confined() -> bool:
+    """Is this SLURM job held to its own CPUs (a cgroup cpuset smaller than the machine, or the whole node)? Only
+    then can ranks be pinned to cores safely: in an unconfined job every job sees all CPUs, and two jobs pinning
+    their ranks 'by core' would both start at core 0."""
+    if not hasattr(os, "sched_getaffinity"):
+        return False
+    have, total = len(os.sched_getaffinity(0)), os.cpu_count() or 0
+    if have < total:
+        return True
+    on_node = os.environ.get("SLURM_CPUS_ON_NODE", "")
+    return on_node.isdigit() and int(on_node) >= total > 0
+
+
 def mpirun_command(procs: int) -> str:
-    """CFDT_MPIRUN, or mpirun. Inside a SLURM job, OpenMPI 5 places ranks by core and refuses more ranks
-    than cores ('allocation-overload'); when the job's CPUs are hardware threads of fewer cores, map by
-    hardware thread instead. A job over several nodes compares the ranks of one node with its cores."""
+    """CFDT_MPIRUN, or mpirun. Inside a SLURM job:
+    - the job's CPUs are hardware threads of fewer cores than ranks: map by hardware thread (OpenMPI 5 refuses more
+      ranks than cores, 'allocation-overload'); ranks then share cores (execution.mpi.placement says so);
+    - a job held to its own CPUs (confined): each rank pinned to its own core (--map-by core --bind-to core). OpenMPI
+      otherwise binds more than 2 ranks to a whole package and lets them float over its threads: mochi, 2 x 18 ranks
+      (2026-12-05), the two jobs together did less than one 16-rank job alone;
+    - otherwise plain mpirun (an unconfined job must not pin: every job would take the same cores).
+    A job over several nodes compares the ranks of one node with its cores."""
     if os.environ.get("CFDT_MPIRUN"):
         return os.environ["CFDT_MPIRUN"]
-    if os.environ.get("SLURM_JOB_ID") and physical_cores() < ranks_per_node(procs):
-        return "mpirun --map-by hwthread"
+    if os.environ.get("SLURM_JOB_ID"):
+        if physical_cores() < ranks_per_node(procs):
+            return "mpirun --map-by hwthread"
+        if confined() and int(procs) > 1:
+            return "mpirun --map-by core --bind-to core"
     return "mpirun"
+
+
+MPI_HELPERS = ("bash", "sh", "mpirun", "mpiexec", "prterun", "prted", "orted", "orterun", "hydra_pmi_proxy", "srun",
+               "timeout", "tee")
+PLACEMENT: dict = {}               # log name -> where its MPI ranks run (placement), sampled after the start
+PLACE_AT_S = (20.0, 90.0)          # when (s after the start): the ranks are up by then; the later look wins
+
+
+def placement(sid: int) -> dict | None:
+    """Where the ranks of a step (processes of session sid other than the launchers) run: how many, on how many
+    physical cores, whether each is pinned to one core, ranks sharing a core, per package (socket) and NUMA node.
+    From /proc (Cpus_allowed_list, the CPU each last ran on) and sysfs, whatever MPI started them."""
+    ranks = []
+    for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if not pid.isdigit():
+            continue
+        try:
+            st = Path(f"/proc/{pid}/stat").read_text()
+            comm = st[st.find("(") + 1:st.rfind(")")]
+            f = st[st.rfind(")") + 2:].split()
+            if int(f[3]) != sid or comm in MPI_HELPERS:
+                continue
+            last_cpu = int(f[36])
+            allowed = next((ln.split(":", 1)[1].strip() for ln in Path(f"/proc/{pid}/status").read_text().splitlines()
+                            if ln.startswith("Cpus_allowed_list")), "")
+        except (OSError, IndexError, ValueError):
+            continue
+        ranks.append({"pid": int(pid), "cmd": comm, "cpu": last_cpu, "allowed": _cpu_list(allowed)})
+    if not ranks:
+        return None
+    topo = cpu_topology(set().union(*[set(r["allowed"]) for r in ranks]) | {r["cpu"] for r in ranks})
+    core = lambda c: topo.get(c, ("?", str(c), None))[:2]                      # noqa: E731
+    pinned = all(len({core(c) for c in r["allowed"]}) == 1 for r in ranks)
+    on = [core(r["allowed"][0]) if pinned else core(r["cpu"]) for r in ranks]
+    per_core = {}
+    for k in on:
+        per_core[k] = per_core.get(k, 0) + 1
+    pk, numa = {}, {}
+    for r, k in zip(ranks, on):
+        pk[k[0]] = pk.get(k[0], 0) + 1
+        nd = topo.get(r["cpu"], (None, None, None))[2]
+        if nd is not None:
+            numa[str(nd)] = numa.get(str(nd), 0) + 1
+    out = {"ranks": len(ranks), "pinned_to_cores": pinned, "cores_used": len(per_core),
+           "ranks_sharing_a_core": sum(n for n in per_core.values() if n > 1), "per_package": pk,
+           **({"per_numa_node": numa} if numa else {}),
+           "rank_cpus": sorted(r["cpu"] for r in ranks),
+           "basis": "each rank's allowed CPUs (pinned)" if pinned else
+                    "the CPU each rank last ran on (not pinned: it can move)"}
+    return out
+
+
+def _cpu_list(s: str) -> list[int]:
+    out = []
+    for part in (s or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        a, _, b = part.partition("-")
+        try:
+            out += list(range(int(a), int(b) + 1)) if b else [int(a)]
+        except ValueError:
+            continue
+    return out
 
 
 def ranks_per_node(procs: int) -> int:

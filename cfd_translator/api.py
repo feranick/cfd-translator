@@ -470,7 +470,8 @@ def job_history(tst: dict) -> dict:
     recs = [r for r in tst.get("jobs") or [] if isinstance(r, dict)]
     out = {}
     if recs:
-        keep = ("job", "segment", "ended", "why", "t_start", "t_written", "t_reached", "log_tail")
+        keep = ("job", "segment", "ended", "why", "t_start", "t_written", "t_reached", "log_tail", "pace",
+                "node_jobs_at_start", "node_jobs_at_end")
         out["previous_jobs"] = [{k: r[k] for k in keep if r.get(k) is not None} for r in recs[-4:]]
     j = tst.get("job") or {}
     t0 = j.get("t_start")
@@ -1153,6 +1154,13 @@ def bench_status(bench_folder: str, wait_s: float = 45) -> dict:
         out["next"] = (f"call bench_status(bench='{folder}') later; the cases are SLURM jobs and keep running "
                        "without this conversation (polling costs tokens: wait for the longest eta)")
     else:
+        sc = [n for n in st["studies"] if n.startswith("scaling_")]
+        if sc:                                 # the machine's scaling calibration: its profile (scaling.py)
+            from . import scaling
+            prof = scaling.profile(Path(meta["request"]), sc)
+            if prof:
+                out["machine_profile"] = prof
+                out["machine_profile_file"] = str(scaling.save(prof))
         (folder / "bench.json").write_text(json.dumps(out, indent=1, default=float))
     return out
 

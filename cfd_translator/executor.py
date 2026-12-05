@@ -764,6 +764,29 @@ def transient_steps(study: dict) -> float | None:
     return max(T - T0, 0.0) / dt * (1.6 if sl else 1.0)      # sliding: two outer correctors, mesh motion
 
 
+def step_seconds(study: dict, n: float, p: int, corrected: bool = True) -> float:
+    """Wall seconds per iteration (or time step) of n cells on p ranks, one job alone: from the machine's scaling
+    profile when it has one (scaling.rate: measured cell-steps per second at p ranks), else the generic rate
+    (SEC_PER_CELL_ITER, rank_speedup); times the model's cost (laminar 0.7, energy 1.6, scalars 1.3) and, when
+    corrected, the median ratio of measured to predicted pace of this machine's finished runs of the same kind
+    (scaling.correction: snappy meshes need more pressure iterations than the calibration's box)."""
+    model = study.get("model", "laminar")
+    per_model = (0.7 if model == "laminar" else 1.0) * (1.6 if study.get("energy") else 1.0) * \
+        (1.3 if (study.get("scalars") or study.get("age")) else 1.0)
+    from . import scaling
+    try:
+        r = scaling.rate(p)
+    except Exception:  # noqa: BLE001 (an unreadable profile: the generic rate)
+        r = None
+    it = per_model * n / r if r else SEC_PER_CELL_ITER * per_model * n / rank_speedup(p)
+    if corrected:
+        try:
+            it *= scaling.correction(scaling.kind_of(study), basis="profile" if r else "generic")
+        except Exception:  # noqa: BLE001
+            pass
+    return it
+
+
 def estimate_minutes(study: dict, solver: str, cells: float | None = None, procs: int | None = None) -> float | None:
     """An upper bound of the run's wall time (minutes) on procs ranks: meshing, the solve (iterations, or the
     steady start plus time steps of a transient run, from the cell estimate and the per-rank rate above) and the
@@ -776,9 +799,7 @@ def estimate_minutes(study: dict, solver: str, cells: float | None = None, procs
         return None
     p = procs or procs_for_job(study, n)
     model = study.get("model", "laminar")
-    per = SEC_PER_CELL_ITER * (0.7 if model == "laminar" else 1.0) * (1.6 if study.get("energy") else 1.0) * \
-        (1.3 if (study.get("scalars") or study.get("age")) else 1.0)
-    it = per * n / rank_speedup(p)
+    it = step_seconds(study, n, p)
     s = study.get("solve") or {}
     tr = s.get("transient")
     if tr:
@@ -861,10 +882,26 @@ def status() -> dict:
                 **nodes_listing(slurm_nodes()),
                 "node": node, "node_cores": node_cores(),
                 **({"cores_shared": ca["why"]} if ca and ca.get("shared") else {}),
-                "mem": mem_setting(), "runtime": _runtime_version()}
+                "mem": mem_setting(), "runtime": _runtime_version(), **profile_summary()}
     return {"kind": "local", "workers": int(os.environ.get("CFDT_WORKERS", "2")),
             "procs": S.default_procs(RT), "timeout_s": timeout_s(), "caps": caps(),
             "runtime": _runtime_version()}
+
+
+def profile_summary() -> dict:
+    """{'machine_profile': ...}: the scaling calibration's main numbers when this machine has one (scaling.py), else
+    a note on how to make it."""
+    try:
+        from .scaling import load
+        prof = load()
+    except Exception:  # noqa: BLE001
+        prof = None
+    if not prof:
+        return {"machine_profile": {"note": "none: run_benchmarks(['scaling']) measures how much work this machine "
+                                            "does at each rank count, alone and two jobs at once (about an hour, "
+                                            "on an idle machine)"}}
+    return {"machine_profile": {k: prof[k] for k in ("measured", "cores", "single_knee", "single_best", "pair_best",
+                                                      "efficient_total_ranks", "disturbed", "sharing") if k in prof}}
 
 
 def _runtime_version() -> str:
@@ -1148,6 +1185,27 @@ def queue_rows(max_age_s: float = 3.0) -> list[dict] | None:
     return rows
 
 
+def node_jobs(node: str | None = None, exclude: str | None = None, rows: list[dict] | None = None) -> dict | None:
+    """The other jobs running on a node (default: this SLURM job's), every user's: {jobs: [{job, cpus, name, user}],
+    cpus: their CPUs (SLURM's count: hardware threads), cfdt_jobs: how many of them are this translator's}.
+    None when SLURM does not answer. What a run's pace is compared with (co-scheduled jobs slow it)."""
+    node = node or os.environ.get("SLURMD_NODENAME") or os.environ.get("SLURM_JOB_NODELIST")
+    exclude = exclude or os.environ.get("SLURM_JOB_ID")
+    rows = queue_rows() if rows is None else rows
+    if rows is None or not node:
+        return None
+    want = _expand_nodes(node)
+    jobs = []
+    for r in rows:
+        if r["state"] not in J.ACTIVE or str(r["id"]) == str(exclude):
+            continue
+        if want and not (_expand_nodes(r["node"]) & want):
+            continue
+        jobs.append({"job": r["id"], "cpus": r["cpus"], "name": r["name"], "user": r["user"]})
+    return {"jobs": jobs, "cpus": sum(j["cpus"] for j in jobs),
+            "cfdt_jobs": sum(1 for j in jobs if j["name"].startswith(f"{CLI}:"))}
+
+
 def pending_ahead(rows: list[dict] | None = None) -> dict:
     """Pending jobs ahead of each pending job: higher priority (or the same and an older id) and able to run on the
     same node: no requested nodes on either side, or requested node lists that share a node (%n). On the sparks
@@ -1302,6 +1360,12 @@ def slurm_states(request: Path, names: list[str], studies: dict | None = None, w
             st = {**prog, "state": "running", **base, "job_elapsed_min": s.get("job_elapsed_min")}
             if s.get("node"):
                 st["node"] = s["node"]
+                try:                   # the other jobs on its node now: what its pace is shared with
+                    nj = node_jobs(s["node"], jid)
+                except Exception:  # noqa: BLE001
+                    nj = None
+                if nj is not None:
+                    st["node_jobs"] = nj
             try:                       # a multi-job run's current job: job_ends, its segment, a waiting next job
                 from .api import job_end_info
                 st.update(job_end_info(request / n))

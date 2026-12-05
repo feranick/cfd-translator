@@ -293,6 +293,12 @@ GUIDES = {
             "why it ended; 'time_went_back' when a job solves a stretch again), 'writes' says how much a cancel now "
             "would lose, and a job that writes nothing new stops the run instead of handing over. "
             "execution.memory_peak_mb has each finishing step's peak (finish:read_fields, averages, images, ...).",
+            "Ranks are pinned to their own cores when the SLURM job has its own CPUs (execution.mpi.binding 'core', "
+            "placement: cores used, ranks sharing a core, per socket); solve.throughput gives the pace (s per step, "
+            "cell-steps per second) and the other jobs on the node; progress shows node_jobs. A machine calibrated "
+            "with run_benchmarks(['scaling']) (about an hour, idle machine) has a profile (tool status "
+            "executor.machine_profile): the fewest ranks in all that do 95 % of its most work; a job that would "
+            "take the machine past it with others running gets a warning, and the estimates use the measured rates.",
             "Variants that differ near one feature (a wheel spat): start them from the baseline's flow with "
             "solve.transient.init_from '<request>/<study>' (U, p, k, omega mapped with mapFields; no steady init) "
             "and a shorter run, e.g. end_time 2.5 with average_from 0.5 instead of 4 and 1.",

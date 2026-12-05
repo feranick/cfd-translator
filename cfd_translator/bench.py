@@ -55,6 +55,9 @@
                        DES L2; Cd vs the tunnel (10 / 15 / 12 %) and vs cfdt 2026.10.22.10's values (3 / 3 / 4 %) (slow)
   ahmed25_L1..L3, ahmed35_L1..L3   Ahmed body (half, moving ground, kOmegaSST, layers at y+ ~60), three meshes:
                        Cd vs the wind tunnel (0.285, 0.26) within 10 %, y+ 30-300, layer coverage (slow; by name)
+  scaling              this machine's scaling calibration (scaling.py, by name): a 972k-cell channel, one job at 1, 2, 4, ...
+                       ranks up to the cores, then two jobs at once at 40-50 % of the cores each, one setup after the
+                       other; bench_status writes machine_profile.json (the efficient rank totals; estimates use it)
 Slow cases run only when named. The reference solver runs the 2D box cases (couette, channel, cavity).
 As SLURM jobs, the cases other than the slow ones get 20 minutes each (run.timeout_s; CFDT_BENCH_TIMEOUT sets another,
 for the slow ones too), whatever the machine's CFDT_TIMEOUT.
@@ -122,7 +125,12 @@ def _cases(names=None) -> dict:
     version (solve.esi_version)."""
     C = _base_cases()
     from .esi import _norm
+    from .scaling import case_of
     for n in names or []:
+        sc = case_of(str(n))
+        if sc is not None:                    # the machine's scaling calibration (scaling.py): its ranks in its name
+            C[n] = sc
+            continue
         base, _, ver = str(n).partition("@")
         if ver and base in C and _norm(ver) and n not in C:
             c = C[base]
@@ -1107,6 +1115,8 @@ def submit(solver: str, names=None) -> dict:
     """SLURM mode for the MCP tool: submit the cases as one request and return at once (the tool call would
     otherwise outlast the client's timeout: mochi, 2026.10.19). Returns {request, cases, skipped}; chains are
     left out (they run fea-translator here: run them by name with the CLI)."""
+    from .scaling import expand, plan
+    names = expand(names)                      # 'scaling': this machine's calibration cases
     cases = _cases(names)
     skipped, todo = {}, []
     for n, c in cases.items():
@@ -1122,7 +1132,18 @@ def submit(solver: str, names=None) -> dict:
         todo.append(n)
     unknown = [n for n in (names or []) if n not in cases]
     from . import api
-    req = api.start({n: job_study(cases[n]) for n in todo}, solver) if todo else None
+    studies = {n: job_study(cases[n]) for n in todo}
+    sc = [n for n in todo if cases[n].get("scaling")]
+    if sc:                                     # the calibration's order: each setup after the one before
+        from .scaling import machine_cores
+        order = plan(machine_cores())
+        for n in sc:
+            if n in order and (order[n].get("run") or {}).get("after"):
+                after = [a for a in (order[n]["run"]["after"] if isinstance(order[n]["run"]["after"], list)
+                                     else [order[n]["run"]["after"]]) if a in todo]
+                if after:
+                    studies[n]["run"] = dict(studies[n].get("run") or {}, after=after)
+    req = api.start(studies, solver) if todo else None
     return {"request": str(req) if req else None, "cases": todo, "skipped": skipped, "unknown": unknown}
 
 

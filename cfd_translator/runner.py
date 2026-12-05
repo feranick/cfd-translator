@@ -153,6 +153,7 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
 
     from . import foam as _foam
     _foam.PEAK_MB.clear()                     # this study's steps only (a worker runs several studies)
+    _foam.PLACEMENT.clear()
     _foam.FINISH_FILE[0] = Path(folder) / "finishing.json"     # the finishing step under way (a job killed in it)
     from .esi import select as _esi_select
     _esi_select(study)                        # the ESI OpenFOAM version this study's ESI steps use (solve.esi_version)
@@ -161,6 +162,14 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
         return {**execution_record(*a, **k), "limits": limits,
                 **({"memory_peak_mb": dict(_foam.PEAK_MB)} if _foam.PEAK_MB else {})}
     out["execution"] = record(procs_req)
+    if os.environ.get("SLURM_JOB_ID") and procs_req > 1:     # past the machine's efficient total (scaling profile)
+        try:
+            from .scaling import busy_note, running_cfdt_ranks
+            bn = busy_note(procs_req, running_cfdt_ranks())
+        except Exception:  # noqa: BLE001
+            bn = None
+        if bn:
+            warns.append(bn)
     if (folder / "cancel").exists():
         out.update(ok=False, state="cancelled", why="cancelled before it started")
         return _save(out, folder, name)
@@ -277,6 +286,7 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
                     out["init_from"] = _init_steady(case, study, plan, init_src, folder, t_job, timeout, warns)
                 info = foam.run(case, timeout, use)
             out["execution"] = record(procs_req, use, info.get("launch"), info.get("binding", "default"))
+            warns += placement_notes(out["execution"])
             with foam.finish_stage("read_fields"):
                 fields = foam.read_fields(case, mesh, plan, mean=transient, internal_flux=bool(study.get("sections")))
             lg = info["log"]
@@ -286,6 +296,9 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
                             "converged": lg["converged"], "residuals": lg["residuals"],
                             "first_residuals": lg["first_residuals"], "time": fields["time"],
                             "checkMesh": info["checkMesh"]}
+            tp = run_pace(case, mesh, info.get("procs") or use)
+            if tp:
+                out["solve"]["throughput"] = tp
             if transient:
                 tr = plan["transient"]
                 out["solve"].update(converged=False, transient=True, model=tr["model"], end_time=tr["end_time"],
@@ -492,6 +505,11 @@ def run_study(name: str, study: dict, folder: Path, solver: str = "foam", timeou
                           "results": round(time.perf_counter() - t2, 3)}
         if _foam.PEAK_MB and isinstance(out.get("execution"), dict):
             out["execution"]["memory_peak_mb"] = dict(_foam.PEAK_MB)     # the solver's and each finishing step's
+        try:                                   # this run's pace for the machine's estimates (scaling.correction)
+            from .scaling import record_pace
+            record_pace(study, out)
+        except Exception:  # noqa: BLE001
+            pass
     except Exception as exc:  # noqa: BLE001
         from .foam import Cancelled
         if _foam.PEAK_MB and isinstance(out.get("execution"), dict):
@@ -828,12 +846,56 @@ def reprocess_study(folder: Path, name: str, onset=_KEEP, average=_KEEP, section
 def execution_record(procs_requested: int, procs_used: int | None = None, launch: str | None = None,
                      binding: str = "default") -> dict:
     """The run record of llm-translators' docs/EXECUTION.md: where the study ran and on what."""
-    from .foam import hwthreads, physical_cores
+    from .foam import PLACEMENT, confined, hwthreads, physical_cores
     job = os.environ.get("SLURM_JOB_ID")
+    mpi = None
+    if launch:
+        mpi = {"launch": launch, "binding": binding, "cores": physical_cores(), "hwthreads": hwthreads(),
+               **({"confined": confined()} if job else {})}
+        pl = PLACEMENT.get("log.foamRun")
+        if pl:
+            mpi["placement"] = pl
     return {"executor": "slurm" if job else os.environ.get("CFDT_EXECUTION", "local"), "slurm_job": job,
-            "procs_requested": int(procs_requested), "procs_used": procs_used,
-            "mpi": {"launch": launch, "binding": binding, "cores": physical_cores(), "hwthreads": hwthreads()}
-            if launch else None}
+            "procs_requested": int(procs_requested), "procs_used": procs_used, "mpi": mpi}
+
+
+def run_pace(case: Path, mesh, procs: int | None) -> dict | None:
+    """solve.throughput: this job's solver pace (transient.throughput from log.foamRun: s per step or iteration,
+    cell-steps per second in total and per rank) and the other jobs on its node as it ended (node_jobs): a slow run
+    beside others shows why."""
+    from .transient import throughput
+    try:
+        tp = throughput((Path(case) / "log.foamRun").read_text(errors="replace"), getattr(mesh, "ncells", None),
+                        procs)
+    except OSError:
+        tp = None
+    if tp and os.environ.get("SLURM_JOB_ID"):
+        try:
+            from .executor import node_jobs
+            nj = node_jobs()
+        except Exception:  # noqa: BLE001
+            nj = None
+        if nj is not None:
+            tp["node_jobs_at_end"] = nj
+    return tp
+
+
+def placement_notes(execution: dict | None) -> list[str]:
+    """Warnings about where the solver's ranks ran (execution.mpi.placement): ranks sharing a physical core, or an
+    unconfined SLURM job whose ranks could not be pinned."""
+    mpi = (execution or {}).get("mpi") or {}
+    pl = mpi.get("placement") or {}
+    out = []
+    if pl.get("ranks_sharing_a_core"):
+        out.append(f"{pl['ranks_sharing_a_core']} of the solver's {pl['ranks']} MPI ranks shared a physical core with "
+                   f"another rank ({pl['cores_used']} cores for {pl['ranks']} ranks, {pl['basis']}): each runs at "
+                   "about half speed. Give the job whole cores (fewer ranks, or SLURM --ntasks-per-core=1), see "
+                   "execution.mpi.placement")
+    if mpi.get("confined") is False and (mpi.get("binding") or "default") == "default":
+        out.append("this SLURM job was not held to its own CPUs (no cgroup cpuset), so its ranks were not pinned to "
+                   "cores and other jobs' ranks may run on the same cores: ask the admin for "
+                   "TaskPlugin=task/cgroup,task/affinity with ConstrainCores=yes")
+    return out
 
 
 def velocity_scaled(residuals: dict, fields: dict) -> dict:
@@ -1116,6 +1178,13 @@ def _solve_transient(case: Path, study: dict, plan: dict, timeout: float, procs:
         state["job"] = {"id": job, "segment": int(state.get("segments", 0)) + 1, "started": round(t_job, 1),
                         "stops_at": round(t_job + timeout - margin, 1), "limit_at": round(t_job + timeout, 1),
                         "records": True, **({"t_start": t_begin} if t_begin is not None else {})}
+        try:                                             # the other jobs on the node as this one starts
+            from .executor import node_jobs
+            nj = node_jobs()
+        except Exception:  # noqa: BLE001
+            nj = None
+        if nj is not None:
+            state["job"]["node_jobs_at_start"] = {"cpus": nj["cpus"], "jobs": [j["job"] for j in nj["jobs"]]}
         save()
         _chain_next(folder, study, tr, state, timeout, warns)
         save()
@@ -1243,6 +1312,14 @@ def _solve_transient(case: Path, study: dict, plan: dict, timeout: float, procs:
     rec = {"job": job or "local", "segment": int(state.get("segments", 0)) + 1, "t_start": t_begin,
            "t_written": info.get("time"), "t_reached": log_time(case / "log.foamRun"),
            "ended_at": round(time.time(), 1)}
+    pace = run_pace(case, mesh, procs)
+    if pace:                                   # this job's pace and who it shared the node with
+        rec["pace"] = {k: pace[k] for k in ("s_per_step", "cell_steps_per_s") if k in pace}
+        if pace.get("node_jobs_at_end") is not None:
+            rec["node_jobs_at_end"] = {"cpus": pace["node_jobs_at_end"]["cpus"],
+                                       "jobs": [j["job"] for j in pace["node_jobs_at_end"]["jobs"]]}
+    if (state.get("job") or {}).get("node_jobs_at_start") is not None and job:
+        rec["node_jobs_at_start"] = state["job"]["node_jobs_at_start"]
     if info.get("end_not_written"):
         enw = info["end_not_written"]
         warns.append(f"the solver ran to end_time ({enw['reached']:g} s) but OpenFOAM did not write it: the fields "

@@ -496,6 +496,28 @@ _DT = re.compile(r"^deltaT = ([-+0-9.eE]+)", re.M)
 _CLOCK = re.compile(r"ClockTime = ([-+0-9.eE]+) s")
 
 
+def throughput(text: str, cells: int | None = None, procs: int | None = None, skip: float = 0.1) -> dict | None:
+    """This job's solver pace from its log: wall seconds per time step over the job's steps (OpenFOAM's ClockTime,
+    the first `skip` of them left out: start-up, the first writes), and with the cells and ranks, cell-steps per
+    second (in total and per rank): the measure that shows a job slowed by others on the machine (mochi, 2 x 18
+    ranks: 5.2 s a step against 2 alone at 16)."""
+    ck = [float(x) for x in _CLOCK.findall(text or "")]
+    if len(ck) < 3:
+        return None
+    k = min(int(len(ck) * skip), len(ck) - 2)
+    steps = len(ck) - 1 - k
+    span = ck[-1] - ck[k]
+    if steps <= 0 or span <= 0:
+        return None
+    sps = span / steps
+    out = {"s_per_step": float(f"{sps:.4g}"), "steps": steps, "wall_s": span}
+    if cells:
+        out["cell_steps_per_s"] = float(f"{cells / sps:.4g}")
+        if procs:
+            out["cell_steps_per_s_per_rank"] = float(f"{cells / sps / procs:.4g}")
+    return out
+
+
 def progress(text: str, end_time: float) -> dict:
     """From the end of this job's log: simulated time, Courant number, time step, and the job's wall time so far
     (OpenFOAM's ClockTime: the log file's own times change with every write)."""
