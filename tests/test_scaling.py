@@ -178,3 +178,22 @@ def test_bench_status_writes_the_profile(tmp_path, monkeypatch):
     assert out["passed"] == ["scaling_p01", "scaling_p02"]
     assert out["machine_profile"]["single_best"]["ranks"] == 2
     assert json.loads((tmp_path / "out" / "machine_profile.json").read_text())["setups"][1]["speedup"] == 1.8
+
+
+def test_cli_bench_expands_and_orders_the_calibration(monkeypatch, tmp_path):
+    """`cfdt bench scaling` on the machine: the cases in order (run.after) as one request, the profile at the end."""
+    monkeypatch.setattr(scaling, "machine_cores", lambda: 4)
+    monkeypatch.setattr(executor, "kind", lambda: "slurm")
+    got = {}
+
+    def start(jobs, solver):
+        got.update(jobs)
+        return tmp_path / "req"
+    monkeypatch.setattr(api, "start", start)
+    monkeypatch.setattr(bench, "_wait_for_jobs", lambda req: {})
+    monkeypatch.setattr(bench, "_available", lambda m: True)
+    out = bench.run("foam", ["scaling"], tmp_path)
+    assert list(got) == ["scaling_p01", "scaling_p02", "scaling_p04", "scaling_pair02_a", "scaling_pair02_b"]
+    assert got["scaling_p04"]["run"]["after"] == ["scaling_p02"]
+    assert got["scaling_pair02_b"]["run"]["after"] == ["scaling_p04"] and got["scaling_p04"]["run"]["timeout_s"] == 5400
+    assert set(out) == set(got) and bench.RUN_REQUEST[0] == tmp_path / "req"

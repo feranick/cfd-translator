@@ -1128,6 +1128,13 @@ def bench(names=None, solver: str | None = None, wait_s: float | None = None) ->
     failed = [k for k, v in r.items() if v.get("passed") is False or v.get("ok") is False]
     out = {"request": str(folder), "solver": s, "translator": __version__, "passed": passed, "failed": failed,
            "skipped": [k for k, v in r.items() if "skipped" in v], "cases": r}
+    sc = [n for n in r if n.startswith("scaling_")]
+    if sc and B.RUN_REQUEST[0]:                # `cfdt bench scaling`: the machine's profile (scaling.py)
+        from . import scaling
+        prof = scaling.profile(Path(B.RUN_REQUEST[0]), sc)
+        if prof:
+            out["machine_profile"] = prof
+            out["machine_profile_file"] = str(scaling.save(prof))
     (folder / "bench.json").write_text(json.dumps(out, indent=1, default=float))
     return out
 

@@ -8,7 +8,7 @@
                                          (--wait 0 on a cluster's login node: submit and return the request)
     cfdt status REQUEST                  results of a request folder (finished and pending studies)
     cfdt case studies.json NAME          write the OpenFOAM case of one study (no solve)
-    cfdt bench [NAMES...] [--solver S]   the benchmark studies with known answers
+    cfdt bench [NAMES...] [--solver S]   the benchmark studies with known answers ("scaling": calibrate this machine)
     cfdt guide [TOPIC]                   how-to guides (vehicle_aero)
     cfdt images FOLDER [IMAGES.json]     pictures of a finished study (default views, or the given list)
     cfdt jobs [--limit N] [--active]     recent requests with SLURM jobs, their states; the queue

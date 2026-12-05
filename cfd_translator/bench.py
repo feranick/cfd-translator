@@ -958,6 +958,8 @@ def job_study(case: dict) -> dict:
 
 
 def run(solver: str, names=None, folder: Path = Path(".")) -> dict:
+    from .scaling import expand
+    names = expand(names)                      # 'scaling': this machine's calibration cases
     cases = _cases(names)
     if names:
         unknown = [n for n in names if n not in cases]
@@ -985,9 +987,10 @@ def run(solver: str, names=None, folder: Path = Path(".")) -> dict:
     from . import executor
     if executor.kind() == "slurm":
         from . import api
-        jobs = {n: job_study(cases[n]) for n in todo if not cases[n].get("chain")}
+        jobs = _in_order({n: job_study(cases[n]) for n in todo if not cases[n].get("chain")}, cases)
         if jobs:
             req = api.start(jobs, solver)
+            RUN_REQUEST[0] = req
             submitted = set(jobs)
             print(f"[cfdt bench] {len(jobs)} SLURM jobs in {req}", file=sys.stderr, flush=True)
             queued = _wait_for_jobs(req)
@@ -1012,6 +1015,7 @@ def run(solver: str, names=None, folder: Path = Path(".")) -> dict:
     return out
 
 
+RUN_REQUEST = [None]       # the request run() submitted its SLURM jobs in (api.bench: the scaling profile)
 SLURM_POLL_S = 5.0         # between two looks at a bench's SLURM jobs (study_status itself waits up to 15 s)
 SLURM_SAY_S = 300.0        # how often the wait says which jobs it waits for
 
@@ -1111,11 +1115,26 @@ def solve_summary(r: dict) -> dict:
     return {"converged": sv.get("converged"), "iterations": sv.get("iterations")}
 
 
+def _in_order(studies: dict, cases: dict) -> dict:
+    """The scaling calibration's cases one setup after the other (run.after, scaling.plan), among those submitted."""
+    sc = [n for n in studies if cases[n].get("scaling")]
+    if not sc:
+        return studies
+    from .scaling import machine_cores, plan
+    order = plan(machine_cores())
+    for n in sc:
+        aft = (order.get(n, {}).get("run") or {}).get("after")
+        after = [a for a in (aft if isinstance(aft, list) else [aft] if aft else []) if a in studies]
+        if after:
+            studies[n]["run"] = dict(studies[n].get("run") or {}, after=after)
+    return studies
+
+
 def submit(solver: str, names=None) -> dict:
     """SLURM mode for the MCP tool: submit the cases as one request and return at once (the tool call would
     otherwise outlast the client's timeout: mochi, 2026.10.19). Returns {request, cases, skipped}; chains are
     left out (they run fea-translator here: run them by name with the CLI)."""
-    from .scaling import expand, plan
+    from .scaling import expand
     names = expand(names)                      # 'scaling': this machine's calibration cases
     cases = _cases(names)
     skipped, todo = {}, []
@@ -1132,17 +1151,7 @@ def submit(solver: str, names=None) -> dict:
         todo.append(n)
     unknown = [n for n in (names or []) if n not in cases]
     from . import api
-    studies = {n: job_study(cases[n]) for n in todo}
-    sc = [n for n in todo if cases[n].get("scaling")]
-    if sc:                                     # the calibration's order: each setup after the one before
-        from .scaling import machine_cores
-        order = plan(machine_cores())
-        for n in sc:
-            if n in order and (order[n].get("run") or {}).get("after"):
-                after = [a for a in (order[n]["run"]["after"] if isinstance(order[n]["run"]["after"], list)
-                                     else [order[n]["run"]["after"]]) if a in todo]
-                if after:
-                    studies[n]["run"] = dict(studies[n].get("run") or {}, after=after)
+    studies = _in_order({n: job_study(cases[n]) for n in todo}, cases)
     req = api.start(studies, solver) if todo else None
     return {"request": str(req) if req else None, "cases": todo, "skipped": skipped, "unknown": unknown}
 
